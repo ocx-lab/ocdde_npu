@@ -15,6 +15,7 @@ from .affinity import predict_affinity
 from .api import LEGACY_TASKS, run
 from .parallel import parallel_sampler
 from .prediction import DDE, TASKS
+from .sampling import DEFAULT_DEVICE
 
 
 def _encode(value):
@@ -71,7 +72,9 @@ def _fields(args):
 
 
 def _device_options(parser):
-    parser.add_argument("--device", default="cuda", help="flagos, cpu, cuda or cuda:N")
+    parser.add_argument(
+        "--device", default=DEFAULT_DEVICE, help="flagos, flagos:N or cpu (default: %(default)s)"
+    )
     parser.add_argument("--sp-size", type=int, default=1, help="Sequence parallel grid width")
 
 

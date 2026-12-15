@@ -18,7 +18,7 @@ The CLI serializes arrays as lists and missing values as `null`.
 - Set `checkpoint` or `OCDDE_CHECKPOINT` once, or pass an already loaded
   `model`. The CLI accepts `--checkpoint`, `--num-samples`, `--seed` and
   `--device`. Defaults are 30 attempts per ensemble, 1000 per ligand for
-  gFEP affinity, 10 for the optional affinity head, seed 42 and device `cuda`.
+  gFEP affinity, 10 for the optional affinity head, seed 42 and device `flagos`.
   Use `cpu` for CPU inference. When using direct sequence flags, put optional
   settings in `--count`, `--validate`, `--method` or `--min-valid-frames` where
   applicable. When using JSON, include task settings in the JSON object.

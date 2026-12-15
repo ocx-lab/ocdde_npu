@@ -27,7 +27,7 @@ curves and ensemble fidelity, see [additional offline analyses](#additional-offl
   across frames. Use matching residue or atom orders for comparisons.
   `regimes` gives one spread label per frame. If omitted for a coordinate
   trace, each frame has equal weight.
-- Defaults are `--seed 42`, `--device cuda` and `--num-samples 30` per
+- Defaults are `--seed 42`, `--device flagos` and `--num-samples 30` per
   ensemble, except for affinity, which uses 1000 attempts per ligand.
   The sampler cycles through the requested spreads. Each additional
   ensemble gets the next seed, except in affinity, where the ligand

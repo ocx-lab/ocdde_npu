@@ -429,12 +429,22 @@ def test_prediction_missing_checkpoint(monkeypatch):
         dde.predict("flexibility", seq="GAG")
 
 
-@pytest.mark.parametrize("device,compiled", [("flagos", False), ("flagos:0", False), ("cuda:1", True)])
-def test_sampler_compile_policy(model, monkeypatch, device, compiled):
+@pytest.mark.parametrize("device", ["flagos", "flagos:0", "cpu"])
+def test_sampler_compile_policy(model, monkeypatch, device):
     loader = Mock(return_value=model)
     monkeypatch.setattr(sys.modules["opencomplex2"], "load_model", loader)
     assert dde.DDE(checkpoint="example.pt", device=device).model is model
-    loader.assert_called_once_with("example.pt", device=device, compile=compiled)
+    loader.assert_called_once_with("example.pt", device=device, compile=False)
+
+
+def test_default_device(model, monkeypatch, capsys):
+    loader = Mock(return_value=model)
+    monkeypatch.setattr(sys.modules["opencomplex2"], "load_model", loader)
+    monkeypatch.setenv("OCDDE_CHECKPOINT", "example.pt")
+    assert dde.DDE().device == "flagos"
+    main(["predict", "flexibility", "--seq", "GAG", "--num-samples", "2"])
+    loader.assert_called_once_with("example.pt", device="flagos", compile=False)
+    assert json.loads(capsys.readouterr().out)["site"] == "CA"
 
 
 def test_device_diagnostics_do_not_break_json(model, monkeypatch, capsys):

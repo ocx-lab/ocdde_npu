@@ -21,7 +21,7 @@ from .landscape import _projector, landscape
 from .pockets import PROBES, cavity_graph, probe_response
 from .poses import _orders, _sampled_poses, pose_recovery, pose_rmsd
 from .prediction import TASKS, predict
-from .sampling import _frames, _load_model, coordinates, positive, sample, validate_seed
+from .sampling import DEFAULT_DEVICE, _frames, _load_model, coordinates, positive, sample, validate_seed
 from .stability import _compare_contacts, _native_contacts
 from .structure import rna_rmsf, shift_panel
 
@@ -183,7 +183,9 @@ LEGACY_TASKS = {
 }
 
 
-def run(task, *, checkpoint=None, model=None, num_samples=None, device="cuda", seed=42, **inputs):
+def run(
+    task, *, checkpoint=None, model=None, num_samples=None, device=DEFAULT_DEVICE, seed=42, **inputs
+):
     """Run one task by name. Numeric analyses work without model dependencies."""
     if task in TASKS and (
         task not in LEGACY_TASKS or inputs.keys() & {"seq", "seq_a", "sequences"}

@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+DEFAULT_DEVICE = "flagos"
+
 
 def positive(value, name):
     if type(value) is not int or value < 1:
@@ -120,9 +122,10 @@ def _sampler():
 
 def _load_model(checkpoint, device, *, sp_size=1):
     # FlagOS kernels are precompiled with AscendC.
-    compile_model = str(device).partition(":")[0] == "cuda"
     options = {} if sp_size == 1 else {"sp_size": sp_size}
-    return _sampler().load_model(checkpoint, device=device, compile=compile_model, **options)
+    if str(device).partition(":")[0] in ("flagos", "cpu"):
+        options["compile"] = False
+    return _sampler().load_model(checkpoint, device=device, **options)
 
 
 @dataclass(frozen=True)

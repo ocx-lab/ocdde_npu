@@ -35,7 +35,7 @@ ocdde predict flexibility --seq GAGGAG --device flagos --num-samples 2
 Repeat the two environment setup commands and exports in new shells.
 Choose an idle logical device. This example uses one process and one logical
 device (SP1). In Python use `dde.DDE(device="flagos", num_samples=2)`.
-The default remains CUDA. FlagOS uses the precompiled kernels with
+The CLI and Python API default to `flagos`. AscendC kernels are precompiled, with
 `torch.compile` disabled. Keep weights outside the checkout.
 
 ### SP2 on Ascend 910C
@@ -74,18 +74,14 @@ with dde.parallel_sampler(device="flagos", sp_size=2) as sampler:
         print(engine.flexibility("GAGGAG"))
 ```
 
-## CPU and CUDA quick start
+## Prediction examples
 
-Use Python 3.10 or newer. Install Git and PyTorch 2.10 or newer for your
-device, then run the following from the repository root. Set the path to
-your local weights once per session.
+After setting up FlagOS, use one logical device for these examples.
 
-```sh
-git submodule update --init --recursive
-python -m pip install './OpenComplex2-FlagOS[ligands]' '.[sampler]'
-export OCDDE_CHECKPOINT=/path/to/oc2_params.pt
+```bash
+export ASCEND_RT_VISIBLE_DEVICES=0
 ocdde --list
-ocdde predict affinity --seq GAG --ligand CCO --ligand CCCO --device cpu --num-samples 2
+ocdde predict affinity --seq GAG --ligand CCO --ligand CCCO --num-samples 2
 ```
 
 The short examples use synthetic inputs to check the interface. Two draws
@@ -95,7 +91,7 @@ count and seed before interpreting results.
 ```python
 import ocdde as dde
 
-engine = dde.DDE(device="cpu", num_samples=6)
+engine = dde.DDE(num_samples=6)
 series = engine.affinity("GAG", ["CCO", "CCCO"])
 for row in series["results"]:
     print(row["rank"], row["smiles"], row["relative_score"])
@@ -112,7 +108,7 @@ shift = engine.ligand_response("GAGGAG", "CCO")
 
 The first prediction loads the model. Subsequent calls on the same engine
 reuse it. You can also pass `DDE(checkpoint="...")` or `DDE(model=model)`.
-For a single call, use `dde.predict("dimensions", seq="GAGGAG", device="cpu")`.
+For a single call, use `dde.predict("flexibility", seq="GAGGAG", num_samples=2)`.
 The sampler extra includes scikit-learn for clustering. Install the pinned
 submodule in the same command to select the FlagOS build of `opencomplex2`.
 The adapter prefers `opencomplex2` and supports the legacy `opencomplex` name.

@@ -17,6 +17,7 @@ from .gfep import _cleft_indices, cleft_distances, cleft_shift
 from .kinase import reverse_screen
 from .modes import binding_modes, pose_validation
 from .sampling import (
+    DEFAULT_DEVICE,
     _frames,
     _load_model,
     normalize_sequence,
@@ -43,7 +44,7 @@ class DDE:
         checkpoint=None,
         *,
         model=None,
-        device="cuda",
+        device=DEFAULT_DEVICE,
         num_samples=None,
         seed=42,
         affinity_head=None,
@@ -324,7 +325,7 @@ def predict(
     checkpoint=None,
     model=None,
     num_samples=None,
-    device="cuda",
+    device=DEFAULT_DEVICE,
     seed=42,
     affinity_head=None,
     mapper=None,

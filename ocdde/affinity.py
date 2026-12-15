@@ -16,6 +16,7 @@ from ._geometry import _Ensemble, _measure, _parse_ligand
 from .gfep import CUBE as _SMOOTH
 from .gfep import descending_ranks
 from .sampling import (
+    DEFAULT_DEVICE,
     _load_model,
     _sampler,
     finite,
@@ -93,7 +94,7 @@ def predict_affinity(
     model=None,
     num_samples: int = 1000,
     seed: int = 42,
-    device: str = "cuda",
+    device: str = DEFAULT_DEVICE,
 ) -> list[Prediction]:
     """Sample one protein with each ligand and return results in input order.
 

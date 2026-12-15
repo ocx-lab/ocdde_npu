@@ -3,7 +3,7 @@
 import os
 from contextlib import contextmanager
 
-from .sampling import _load_model
+from .sampling import DEFAULT_DEVICE, _load_model
 
 
 class _Coordinator:
@@ -20,7 +20,7 @@ class _Coordinator:
 
 
 @contextmanager
-def parallel_sampler(checkpoint=None, *, device="flagos", sp_size=2):
+def parallel_sampler(checkpoint=None, *, device=DEFAULT_DEVICE, sp_size=2):
     """Enter on every torchrun rank. Only rank zero receives a DDE sampler."""
     if type(sp_size) is not int or sp_size < 2:
         raise ValueError("parallel_sampler requires sp_size >= 2")
