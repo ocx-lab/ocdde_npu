@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from dataclasses import asdict
 from pathlib import Path
 
@@ -13,6 +13,7 @@ import numpy as np
 from . import analysis
 from .affinity import predict_affinity
 from .api import LEGACY_TASKS, run
+from .parallel import parallel_sampler
 from .prediction import DDE, TASKS
 
 
@@ -69,6 +70,20 @@ def _fields(args):
     return values
 
 
+def _device_options(parser):
+    parser.add_argument("--device", default="cuda", help="flagos, cpu, cuda or cuda:N")
+    parser.add_argument("--sp-size", type=int, default=1, help="Sequence parallel grid width")
+
+
+@contextmanager
+def _source(args):
+    if args.sp_size == 1:
+        yield {"checkpoint": args.checkpoint}
+    else:
+        with parallel_sampler(args.checkpoint, device=args.device, sp_size=args.sp_size) as model:
+            yield {"model": model} if model is not None else None
+
+
 def _run(mode, argv):
     tasks = {"predict": TASKS, "analysis": analysis.TASKS, "run": LEGACY_TASKS}[mode]
     if argv == ["--list"]:
@@ -106,23 +121,21 @@ def _run(mode, argv):
         )
     if mode != "analysis":
         parser.add_argument("--checkpoint", "--ckpt", type=Path)
-        parser.add_argument("--device", default="cuda", help="flagos, cpu, cuda or cuda:N")
+        _device_options(parser)
         parser.add_argument("--num-samples", type=int)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
     try:
-        values = _fields(args)
         if mode == "analysis":
-            result = analysis.run(args.task, seed=args.seed, **values)
+            result = analysis.run(args.task, seed=args.seed, **_fields(args))
         else:
-            options = dict(
-                checkpoint=args.checkpoint,
-                device=args.device,
-                num_samples=args.num_samples,
-                seed=args.seed,
-            )
-            # Device plugins may print diagnostics during lazy initialization.
-            with redirect_stdout(sys.stderr):
+            with redirect_stdout(sys.stderr), _source(args) as source:
+                if source is None:
+                    return
+                values = _fields(args)
+                options = dict(
+                    **source, device=args.device, num_samples=args.num_samples, seed=args.seed
+                )
                 if mode == "predict":
                     result = DDE(**options).predict(args.task, **values)
                 else:
@@ -167,15 +180,17 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--num-samples", type=int, default=1000, help="Frames per ligand (default 1000)"
     )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--device", default="cuda", help="flagos, cpu, cuda or cuda:N")
+    _device_options(parser)
     args = parser.parse_args(argv)
     try:
         # Device plugins may print diagnostics during lazy initialization.
-        with redirect_stdout(sys.stderr):
+        with redirect_stdout(sys.stderr), _source(args) as source:
+            if source is None:
+                return
             results = predict_affinity(
                 args.sequence,
                 args.ligand,
-                checkpoint=args.checkpoint,
+                **source,
                 device=args.device,
                 num_samples=args.num_samples,
                 seed=args.seed,

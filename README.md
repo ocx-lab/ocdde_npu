@@ -1,5 +1,7 @@
 # OCDDE
 
+**[Powered by FlagOS](https://flagos.io/)**
+
 Predict relative responses from a sequence, ligand SMILES or a set of variants.
 OCDDE uses OpenComplex locally to sample structures, applies the filters for
 each task and computes the requested readout. Use `ocdde.analysis` to work
@@ -16,7 +18,7 @@ cd ocdde_npu
 ```
 
 On the compute node, prepare the AArch64 Python, CANN, Torch-FL and FlagCX
-environment described in the [FlagOS installation guide](OpenComplex2-FlagOS/docs/flagos.md).
+environment described in the [FlagOS installation guide](https://github.com/ocx-lab/OpenComplex2-FlagOS/blob/a2f346ba4e0a38429ae9f89cde28afefb823cff5/docs/flagos.md).
 Use a clean environment with only one device plugin. Build the bundled
 AscendC kernels before installing the local sampler.
 
@@ -35,6 +37,42 @@ Choose an idle logical device. This example uses one process and one logical
 device (SP1). In Python use `dde.DDE(device="flagos", num_samples=2)`.
 The default remains CUDA. FlagOS uses the precompiled kernels with
 `torch.compile` disabled. Keep weights outside the checkout.
+
+### SP2 on Ascend 910C
+
+After the setup above, select four idle logical devices on one node.
+SP2 splits a single sample across a 2 × 2 grid. The sample count applies
+to the whole grid. Use a free rendezvous port for each concurrent job.
+
+```bash
+export ASCEND_RT_VISIBLE_DEVICES=0,1,2,3
+TORCH_DEVICE_BACKEND_AUTOLOAD=0 python -m torch.distributed.run \
+    --master-addr=127.0.0.1 --master-port=29764 --nproc-per-node=4 \
+    --no-python env TORCH_DEVICE_BACKEND_AUTOLOAD=1 python -m ocdde \
+    predict flexibility --seq GAGGAG --device flagos --sp-size 2 --num-samples 2
+```
+
+This loads Torch-FL in the four workers and keeps plugin diagnostics from
+the launcher out of the JSON output. Only rank zero reads the request,
+runs the analysis and prints the result. All ranks participate in each
+indexed sampling request. The same `--sp-size 2` option works with the
+legacy affinity CLI and sequence-based `ocdde run` requests.
+
+Keep the grid width fixed when reproducing samples. OpenComplex2 partitions
+noise by rank, so SP1 and SP2 can produce different structures with the same
+seed. See [sequence parallelism](https://github.com/ocx-lab/OpenComplex2-FlagOS/blob/a2f346ba4e0a38429ae9f89cde28afefb823cff5/docs/inference.md#sequence-parallelism).
+
+For Python, launch the script with the same four processes and enter
+the context on every rank. Keep all predictions inside the context.
+
+```python
+import ocdde as dde
+
+with dde.parallel_sampler(device="flagos", sp_size=2) as sampler:
+    if sampler is not None:
+        engine = dde.DDE(model=sampler, num_samples=2)
+        print(engine.flexibility("GAGGAG"))
+```
 
 ## CPU and CUDA quick start
 

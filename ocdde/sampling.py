@@ -118,10 +118,11 @@ def _sampler():
     return ocsampler
 
 
-def _load_model(checkpoint, device):
+def _load_model(checkpoint, device, *, sp_size=1):
     # FlagOS kernels are precompiled with AscendC.
     compile_model = str(device).partition(":")[0] == "cuda"
-    return _sampler().load_model(checkpoint, device=device, compile=compile_model)
+    options = {} if sp_size == 1 else {"sp_size": sp_size}
+    return _sampler().load_model(checkpoint, device=device, compile=compile_model, **options)
 
 
 @dataclass(frozen=True)

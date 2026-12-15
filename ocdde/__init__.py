@@ -36,6 +36,7 @@ from .analysis import (
     stability_shift,
 )
 from .api import run
+from .parallel import parallel_sampler
 from .prediction import DDE, TASKS, predict
 from .sampling import Ensemble, sample
 
@@ -44,6 +45,7 @@ __all__ = [
     "TASKS",
     "analysis",
     "predict",
+    "parallel_sampler",
     "Ensemble",
     "Prediction",
     "cavity_graph",
