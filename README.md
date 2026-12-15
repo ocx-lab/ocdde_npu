@@ -11,6 +11,10 @@ structural samples from OpenComplex2-FlagOS, applies the filters for each
 task and computes the requested scores or rankings. Use `ocdde.analysis`
 to work directly with existing coordinates, features or annotations.
 
+For CPU or CUDA inference, use [ocdde](https://github.com/ocx-lab/ocdde).
+Both repositories install the `ocdde` package, so use separate Python
+environments if you need both.
+
 ## Ascend 910C with FlagOS
 
 Clone the harness with its pinned OpenComplex2-FlagOS submodule.
