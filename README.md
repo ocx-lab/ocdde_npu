@@ -2,14 +2,18 @@
 
 **[Powered by FlagOS](https://flagos.io/)**
 
-Predict relative responses from a sequence, ligand SMILES or a set of variants.
-OCDDE uses OpenComplex locally to sample structures, applies the filters for
-each task and computes the requested readout. Use `ocdde.analysis` to work
-directly with existing coordinates, features or annotations.
+This repository provides the **OCDDE (DDE)** task harness for NPUs. It uses
+[OpenComplex2-FlagOS](https://github.com/ocx-lab/OpenComplex2-FlagOS),
+the FlagOS implementation of the OpenComplex2 (OC2) foundation model.
+
+Give DDE a sequence, ligand SMILES or a set of variants. DDE requests
+structural samples from OpenComplex2-FlagOS, applies the filters for each
+task and computes the requested scores or rankings. Use `ocdde.analysis`
+to work directly with existing coordinates, features or annotations.
 
 ## Ascend 910C with FlagOS
 
-Clone both repositories at the tested revisions.
+Clone the harness with its pinned OpenComplex2-FlagOS submodule.
 
 ```bash
 git clone --recurse-submodules https://github.com/ocx-lab/ocdde_npu.git
