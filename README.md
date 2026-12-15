@@ -1,5 +1,7 @@
 # OCDDE
 
+**Technical report** · [OCDDE: An Open Harness for Preclinical Drug Discovery (PDF)](docs/ocdde-technical-report.pdf)
+
 **[Powered by FlagOS](https://flagos.io/)**
 
 This repository provides the **OCDDE (DDE)** task harness for NPUs. It uses
