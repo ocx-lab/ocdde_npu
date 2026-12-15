@@ -17,11 +17,12 @@ The CLI serializes arrays as lists and missing values as `null`.
   All edits refer to the supplied parent. Omit the parent from the panel.
 - An explicit `checkpoint` takes precedence over `OCDDE_CHECKPOINT`.
   Otherwise OC2 checks `OC2_CHECKPOINT` and then its package directory
-  for `oc2_params.pt`. Passing a loaded `model` skips checkpoint lookup.
-- The CLI accepts `--checkpoint`, `--num-samples`, `--seed`, `--device` and
-  `--sp-size`. Defaults are 30 attempts per ensemble, 1000 per ligand for
-  gFEP affinity, 10 for the optional affinity head, seed 42, device `flagos`
-  and a grid width of 1. When using direct sequence flags, put optional
+  for `oc2_params.pt`. You can also pass a loaded `model` with
+  `sp_size=1`. OCDDE consumes every prediction in one process. The CLI
+  accepts `--checkpoint`, `--num-samples`, `--seed` and
+  `--device`. Defaults are 30 attempts per ensemble, 1000 per ligand for
+  gFEP affinity, 10 for the optional affinity head, seed 42 and device `flagos`.
+  Use `cpu` for CPU inference. When using direct sequence flags, put optional
   settings in `--count`, `--validate`, `--method` or `--min-valid-frames` where
   applicable. When using JSON, include task settings in the JSON object.
 - A request has one seed. Each sequence and ligand combination has its
@@ -49,11 +50,6 @@ report = engine.predict("affinity", seq="GAG", ligands=["CO", "CCO"], include_me
 print(report["run_metadata"]["requests"])
 ```
 
-- For a single process, pass an OC2 model with `sp_size=1` or let OCDDE load it.
-  For [SP2 on Ascend 910C](../README.md#sp2-on-ascend-910c), enter
-  `dde.parallel_sampler(sp_size=2)` on all four ranks and pass its sampler
-  to `DDE(model=...)` on rank zero. Only rank zero reads the CLI request,
-  consumes the predictions and writes the result. All ranks run OC2.
 - Use a positive `chunk_size` (`--chunk-size`) to limit the number of tokens
   processed at once in network stages that support chunking. This option
   also works with `dde.sample`.
@@ -100,12 +96,11 @@ sorted filenames, each followed by a zero byte and the binary SHA-256 of
 that file. Changes under `opencomplex2/ascend/` and compiled kernels are
 outside this fingerprint. Keep the submodule commit and kernel build details
 for replay.
-Unavailable build fields are null. The parallel sampler reports the compilation
-setting used at model load time. Other injected models report null for this field.
+Unavailable build fields are null. Compilation is null for an injected model.
 An external affinity head that bypasses OC2 has no OC2 record or draw requests.
 
 Each entry in `requests` describes one draw in execution order. It includes
-the requested and reported seeds, grid width (`sp_size`), spread schedule, filter, A3M usage,
+the requested and reported seeds, spread schedule, filter, A3M usage,
 attempted and retained counts and the [source of the sampling options](ensembles.md#replaying-a-representative).
 If settings differ across frames, the source is `mixed` and the options are
 null. The reported seed is null when missing or inconsistent across frames.

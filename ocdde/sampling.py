@@ -71,38 +71,23 @@ def _compile_flag(device, compile):
     return compile
 
 
-def _check_online_qkv(device, online_qkv):
-    if online_qkv and str(device).partition(":")[0] == "flagos":
-        raise ValueError("FlagOS uses fused QKV projections. Disable online_qkv.")
-
-
-def _load_model(checkpoint, device, compile, *, sp_size=1):
+def _load_model(checkpoint, device, compile):
     path = checkpoint if checkpoint is not None else os.getenv("OCDDE_CHECKPOINT") or None
-    options = {} if sp_size == 1 else {"sp_size": sp_size}
-    return _sampler().load_model(path, device=device, compile=compile, **options)
+    return _sampler().load_model(path, device=device, compile=compile)
 
 
 def _check_model(model):
-    """Only the coordinator can advance workers when a task consumes a partial stream."""
-    from .parallel import _Coordinator
-
-    size = getattr(model, "sp_size", None)
-    valid_grid = type(size) is int and (
-        size == 1 or (size >= 2 and isinstance(model, _Coordinator))
-    )
-    if valid_grid and getattr(model, "is_master", True):
-        return size
-    raise ValueError(
-        "Use a single-process model (sp_size=1) or enter parallel_sampler on all ranks"
-    )
+    """Fail on every rank before entering a collective, including rank zero."""
+    if getattr(model, "sp_size", None) != 1 or not getattr(model, "is_master", True):
+        raise ValueError("OCDDE requires a single-process OpenComplex2 model (sp_size=1)")
 
 
-def _check_prediction(api, frame, offset, cycle, sp_size):
+def _check_prediction(api, frame, offset, cycle):
     """Validate the sample identity and spread before quality filtering."""
     if frame is None:
-        raise ValueError(f"Received no prediction from the coordinator (sp_size={sp_size})")
-    if getattr(frame, "sp_size", 1) != sp_size:
-        raise ValueError(f"Expected a prediction with sp_size={sp_size}")
+        raise ValueError("Received no prediction. Use a single-process model (sp_size=1)")
+    if getattr(frame, "sp_size", 1) != 1:
+        raise ValueError("Expected a single-process prediction (sp_size=1)")
     index = getattr(frame, "sample_index", offset)
     if type(index) is not int or index < 0:
         raise ValueError("Expected a nonnegative integer sample_index")
@@ -238,7 +223,7 @@ def _frames(
     settings = _execution_options(chunk_size, online_qkv)
     if self_cond_iters is not None:
         settings["self_cond_iters"] = positive(self_cond_iters, "self_cond_iters")
-    sp_size = _check_model(model)
+    _check_model(model)
 
     kwargs = {"options": api.InferenceOptions(**settings)} if settings else {}
     requested = asdict(kwargs["options"]) if settings else {}
@@ -260,12 +245,12 @@ def _frames(
     last_options, recorded = None, {}
     request = None
     if start_request is not None:
-        request = start_request(api, seed, cycle, quality, metadata["uses_a3m"], sp_size)
+        request = start_request(api, seed, cycle, quality, metadata["uses_a3m"])
     frames = model.sample(target, num_samples=num_samples, seed=seed, spread=spread, **kwargs)
     for count, frame in enumerate(frames, 1):
         if count > num_samples:
             raise ValueError("Too many frames returned")
-        index, code, actual = _check_prediction(api, frame, count - 1, cycle, sp_size)
+        index, code, actual = _check_prediction(api, frame, count - 1, cycle)
         sample_seed = getattr(frame, "request_seed", seed)
         identity = (sample_seed, index)
         if (sample_seed == seed and index < prefix) or identity in extra_ids:
@@ -324,7 +309,7 @@ def _frames(
                 sample_index=index,
                 sample_seed=sample_seed,
                 spread=code,
-                sp_size=sp_size,
+                sp_size=getattr(frame, "sp_size", 1),
                 sampling_options=options,
                 sampling_options_source=origin,
                 replay_complete=complete,

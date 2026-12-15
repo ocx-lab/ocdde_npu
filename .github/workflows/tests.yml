@@ -53,4 +53,4 @@ jobs:
           OCDDE_TEST_INSTALLED: "1"
         run: |
           cd "$RUNNER_TEMP"
-          python -m pytest -q --import-mode=importlib "$GITHUB_WORKSPACE/tests/test_opencomplex2.py" "$GITHUB_WORKSPACE/tests/test_parallel.py"
+          python -m pytest -q --import-mode=importlib "$GITHUB_WORKSPACE/tests/test_opencomplex2.py"

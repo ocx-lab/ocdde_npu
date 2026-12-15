@@ -17,10 +17,8 @@ from .ensembles import cryptic_pockets, protein_ensemble, rna_ensemble
 from .gfep import _cleft_indices, cleft_distances, cleft_shift
 from .kinase import reverse_screen
 from .modes import binding_modes, pose_validation
-from .parallel import _Coordinator
 from .sampling import (
     DEFAULT_DEVICE,
-    _check_online_qkv,
     _collect,
     _compile_flag,
     _execution_options,
@@ -71,13 +69,9 @@ class DDE:
                 "Set compile when loading a model. An injected model is already loaded"
             )
         self._execution = _execution_options(chunk_size, online_qkv)
-        if isinstance(model, _Coordinator):
-            device = model.device
-            self._compile = model.compile
-        else:
-            self._compile = _compile_flag(device, compile) if model is None else None
-        if model is None:
-            _check_online_qkv(device, online_qkv)
+        self._compile = _compile_flag(device, compile) if model is None else None
+        if model is None and online_qkv and str(device).partition(":")[0] == "flagos":
+            raise ValueError("FlagOS uses fused QKV projections. Disable online_qkv.")
         self._trace = None
         self.checkpoint = checkpoint
         self.device = device

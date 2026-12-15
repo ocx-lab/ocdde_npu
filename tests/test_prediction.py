@@ -77,15 +77,7 @@ def test_catalogue(capsys):
     assert {line.split()[0] for line in capsys.readouterr().out.splitlines()} == set(
         dde.analysis.TASKS
     )
-    assert set(dde.__all__) == {
-        "DDE",
-        "TASKS",
-        "sample",
-        "Ensemble",
-        "analysis",
-        "parallel_sampler",
-        "predict",
-    }
+    assert set(dde.__all__) == {"DDE", "TASKS", "sample", "Ensemble", "analysis", "predict"}
     assert not hasattr(dde, "run")
     assert not hasattr(dde, "predict_affinity")
     assert not hasattr(dde, "pose_recovery")

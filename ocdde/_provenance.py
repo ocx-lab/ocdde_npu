@@ -66,7 +66,6 @@ class _Request:
     spread_schedule: list
     quality: str | None
     uses_a3m: bool
-    sp_size: int
     attempted: int = 0
     retained: int = 0
     sample_seed: int | None = None
@@ -96,10 +95,10 @@ class RunMetadata:
         self.requests = []
         self.sampler = None
 
-    def start(self, api, seed, cycle, quality, uses_a3m, sp_size, *, input_index, condition):
+    def start(self, api, seed, cycle, quality, uses_a3m, *, input_index, condition):
         if self.sampler is None:
             self.sampler = _build("opencomplex2", getattr(api, "__file__", None))
-        request = _Request(input_index, condition, seed, list(cycle), quality, uses_a3m, sp_size)
+        request = _Request(input_index, condition, seed, list(cycle), quality, uses_a3m)
         self.requests.append(request)
         return request
 

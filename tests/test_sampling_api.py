@@ -388,7 +388,7 @@ from ocdde.__main__ import main
 assert len(analysis.TASKS) == 24
 assert analysis.pose_recovery([[1.0]])["distinct_matches"] == 1
 main(["analysis", "--list"])
-for name in ("ocdde.prediction", "ocdde.sampling", "ocdde.parallel", "opencomplex2", "torch"):
+for name in ("ocdde.prediction", "ocdde.sampling", "opencomplex2", "torch"):
     assert name not in sys.modules, name
 """
     subprocess.run([sys.executable, "-c", code], check=True, capture_output=True)

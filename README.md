@@ -56,53 +56,15 @@ ocdde predict flexibility --seq GAGGAG --device flagos --num-samples 2
 ```
 
 Repeat the two `source` commands and exports in new shells.
-This example uses one process and one logical device (SP1). In Python use
+OCDDE supports one process and one logical device (SP1) only. In Python use
 `dde.DDE(device="flagos", num_samples=2)`.
 The CLI and Python API default to `flagos`. AscendC kernels are precompiled, with
 `torch.compile` disabled. See [checkpoint lookup](docs/predictions.md#inputs-and-defaults)
 for other ways to supply the weights.
 
-### SP2 on Ascend 910C
-
-After the setup above, select four idle logical devices on one node.
-SP2 splits a single sample across a 2 × 2 grid. The sample count applies
-to the whole grid. Use a free rendezvous port for each concurrent job.
-
-```bash
-export ASCEND_RT_VISIBLE_DEVICES=0,1,2,3
-TORCH_DEVICE_BACKEND_AUTOLOAD=0 python -m torch.distributed.run \
-    --master-addr=127.0.0.1 --master-port=29764 --nproc-per-node=4 \
-    --no-python env TORCH_DEVICE_BACKEND_AUTOLOAD=1 python -m ocdde \
-    predict flexibility --seq GAGGAG --device flagos --sp-size 2 --num-samples 2
-```
-
-This loads Torch-FL in the four workers and keeps plugin diagnostics from
-the launcher out of the JSON output. Only rank zero reads the request,
-runs the analysis and prints the result. All ranks participate in each
-indexed sampling request.
-
-Keep the grid width fixed when reproducing samples. OpenComplex2 partitions
-noise by rank, so SP1 and SP2 can produce different structures with the same
-seed. See [sequence parallelism](https://github.com/ocx-lab/OpenComplex2-FlagOS/blob/0bfcd74fabc69755799ed949a94b25e0e7ea2fa7/docs/inference.md#sequence-parallelism).
-
-For Python, launch the script with the same four processes and enter
-the context on every rank. Keep all predictions inside the context.
-
-```python
-import ocdde as dde
-
-with dde.parallel_sampler(device="flagos", sp_size=2) as sampler:
-    if sampler is not None:
-        engine = dde.DDE(model=sampler, num_samples=2)
-        print(engine.flexibility("GAGGAG"))
-```
-
 ## Prediction examples
 
-After setting up FlagOS, use one logical device for these examples.
-
 ```bash
-export ASCEND_RT_VISIBLE_DEVICES=0
 ocdde --list
 ocdde predict affinity --seq GAG --ligand CCO --ligand CCCO --num-samples 2
 ```
@@ -146,10 +108,9 @@ engine = DDE(model=model, num_samples=6)
 report = engine.predict("affinity", seq="GAG", ligands=["CCO", "CCCO"], include_metadata=True)
 ```
 
-Pass a single-process model (`sp_size=1`) or the rank-zero sampler from
-[`dde.parallel_sampler`](#sp2-on-ascend-910c). The sampling call accepts
-`target`, `num_samples`, `seed` and `spread`. Tasks that adjust self-conditioning
-also require the `options` keyword.
+An injected model must expose `sp_size=1`. Its default sampling call
+accepts `target`, `num_samples`, `seed` and `spread`. Tasks that adjust self-conditioning
+also require support for the `options` keyword.
 If you wrap the sampler, forward each prediction's original index, seed,
 spread, grid size and `sampling_options` to preserve its
 [replay settings](docs/ensembles.md#replaying-a-representative).

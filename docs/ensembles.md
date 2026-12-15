@@ -101,9 +101,9 @@ For incomplete records, recover missing settings from the original run
 before replaying. The flag covers the sampling parameters only. Keep the
 original inputs, weights and execution environment separately.
 
-For example, replay the first protein cluster with the same single-process
-OC2 model, input sequence and optional alignment file. Here the original
-input used only the sequence.
+For example, replay the first protein cluster with the same model, input
+sequence and optional alignment file. Here the original input used only
+the sequence.
 
 ```python
 import numpy as np
@@ -123,11 +123,6 @@ frame = engine.model.predict(
 fit = row["alignment"]
 xyz = np.asarray(frame.coordinates) @ fit["rotation"] + fit["translation"]
 ```
-
-For an SP2 sample, use the OC2 model with the original grid width on all
-four ranks. Run the same `model.predict` call on each rank and apply the
-alignment only on rank zero. The sampler from `dde.parallel_sampler` drives
-OCDDE requests and does not expose the underlying model's `predict` method.
 
 For RNA use `ocsampler.RNA(rna_seq)`. For docking or binding modes, pass
 `ocsampler.Complex([target, ocsampler.Ligand(smiles=ligand)])` with the

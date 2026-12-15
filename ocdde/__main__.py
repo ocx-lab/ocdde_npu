@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
-from contextlib import contextmanager, redirect_stdout
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import numpy as np
@@ -71,7 +71,6 @@ def _execution_flags(parser):
     parser.add_argument(
         "--device", default=DEFAULT_DEVICE, help="flagos, flagos:N or cpu (default: %(default)s)"
     )
-    parser.add_argument("--sp-size", type=int, default=1, help="Sequence parallel grid width")
     parser.add_argument("--chunk-size", type=int, help="OC2 attention tile width in tokens")
     parser.add_argument(
         "--online-qkv", action="store_true", help="Requires --chunk-size, unavailable on FlagOS"
@@ -81,44 +80,11 @@ def _execution_flags(parser):
     )
 
 
-@contextmanager
-def _source(args):
-    if args.sp_size == 1:
-        yield {"checkpoint": args.checkpoint, "compile": args.compile}
-        return
-
-    from .parallel import parallel_sampler
-
-    with parallel_sampler(
-        args.checkpoint, device=args.device, sp_size=args.sp_size, compile=args.compile
-    ) as model:
-        yield {"model": model} if model is not None else None
-
-
-def _predict(args, source):
-    from .prediction import DDE
-
-    values = _fields(args)
-    if args.a3m is not None:
-        if "a3m" in values:
-            raise ValueError("Supply a3m once, in JSON or with --a3m")
-        values["a3m"] = args.a3m
-    engine = DDE(
-        **source,
-        chunk_size=args.chunk_size,
-        online_qkv=args.online_qkv,
-        device=args.device,
-        num_samples=args.num_samples,
-        seed=args.seed,
-    )
-    return engine.predict(args.task, include_metadata=args.include_metadata, **values)
-
-
 def _run(mode, argv):
     if mode == "analysis":
         tasks = analysis.TASKS
     else:
-        from .prediction import TASKS
+        from .prediction import DDE, TASKS
 
         tasks = TASKS
     if argv == ["--list"]:
@@ -164,14 +130,28 @@ def _run(mode, argv):
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
     try:
+        values = _fields(args)
         if mode == "analysis":
-            result = analysis.run(args.task, seed=args.seed, **_fields(args))
+            result = analysis.run(args.task, seed=args.seed, **values)
         else:
-            # Keep device diagnostics out of JSON and let rank zero alone read stdin.
-            with redirect_stdout(sys.stderr), _source(args) as source:
-                if source is None:
-                    return
-                result = _predict(args, source)
+            if args.a3m is not None:
+                if "a3m" in values:
+                    raise ValueError("Supply a3m once, in JSON or with --a3m")
+                values["a3m"] = args.a3m
+            options = dict(
+                checkpoint=args.checkpoint,
+                compile=args.compile,
+                chunk_size=args.chunk_size,
+                online_qkv=args.online_qkv,
+                device=args.device,
+                num_samples=args.num_samples,
+                seed=args.seed,
+            )
+            # Torch-FL may print device diagnostics during lazy model loading.
+            with redirect_stdout(sys.stderr):
+                result = DDE(**options).predict(
+                    args.task, include_metadata=args.include_metadata, **values
+                )
         print(json.dumps(result, allow_nan=False, default=_encode))
     except (ValueError, TypeError, KeyError, OSError, ImportError, RuntimeError) as exc:
         parser.error(str(exc))
