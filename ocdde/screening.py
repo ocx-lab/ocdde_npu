@@ -6,9 +6,10 @@ from itertools import combinations
 import numpy as np
 from scipy.spatial import cKDTree
 
+from ._ensemble import _NoRetainedFrames
 from ._geometry import _atom_rows
+from ._validation import positive
 from .gfep import descending_ranks
-from .sampling import _NoRetainedFrames, positive
 
 _CUTOFF = 4.0
 
@@ -66,9 +67,11 @@ def screen(draw, panel, *, attempts, min_valid_frames):
     if not 2 <= positive(min_valid_frames, "min_valid_frames") <= attempts:
         raise ValueError("Require 2 <= min_valid_frames <= num_samples")
     results, excluded = [], []
-    for name, seq, ligand in panel:
+    for i, (name, seq, ligand) in enumerate(panel):
         frames = draw(
             seq,
+            input_index=i,
+            condition="target" if name is not None else "ligand",
             ligand=ligand.smiles,
             stream=True,
             spread="low",

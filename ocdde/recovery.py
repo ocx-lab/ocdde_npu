@@ -4,8 +4,8 @@ from collections.abc import Mapping
 
 import numpy as np
 
+from ._validation import coordinates, finite, positions, positive
 from .poses import _orders, pose_rmsd
-from .sampling import coordinates, finite, positions, positive
 from .structure import align
 
 

@@ -3,7 +3,8 @@
 import numpy as np
 from scipy.spatial.distance import pdist
 
-from .sampling import coordinates, finite, mixture_weights, positive
+from ._ensemble import mixture_weights
+from ._validation import coordinates, finite, positive
 
 _BLOCK = 16384
 

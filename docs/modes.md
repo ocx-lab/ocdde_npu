@@ -57,7 +57,15 @@ vary with the seed and sample count.
   centroid is chosen from passing poses when available. If every pose
   fails, the nearest pose is still shown with its failures. The
   `index`, `pdb` and `ligand_sdf` fields follow the
-  [docking format](predictions.md#dockingseq-ligand).
+  [docking format](predictions.md#dockingseq-ligand). Check
+  `stereochemistry_match` for agreement between the specified input
+  configuration and the exported SDF across all fragments. This check
+  runs independently of the parent-fragment geometry checks below.
+
+Each exported complex also records the original sample index, request
+seed, spread schedule, inference options and receptor alignment. See
+[replaying a representative](ensembles.md#replaying-a-representative)
+to recover the coordinates for a mode or a docking result.
 
 Full complexes stay in temporary storage during selection. The grouping
 step keeps aligned ligand coordinates, contact sets and checks in memory.

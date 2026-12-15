@@ -10,9 +10,10 @@ import numpy as np
 from rdkit import Chem
 from scipy.spatial import cKDTree
 
+from ._ensemble import _sites
 from ._geometry import _atom_rows, _parse_ligand, _protein_flags
+from ._validation import finite, normalize_sequence
 from .affinity import _series
-from .sampling import _sites, finite, normalize_sequence
 from .structure import align
 from .surface import _free_volume, protein_radii, residue_sasa
 
@@ -115,9 +116,11 @@ class _Fingerprint:
         )
 
 
-def _frames(draw, seq, ligand=None):
+def _frames(draw, seq, ligand=None, *, input_index=0, condition="holo"):
     return draw(
         seq,
+        input_index=input_index,
+        condition=condition,
         ligand=None if ligand is None else ligand.smiles,
         stream=True,
         quality="geometry",
@@ -320,7 +323,9 @@ def ligand_response(draw, seq, ligand):
         replay = _replay_bound(_frames(draw, seq, ligand), spool, len(seq))
         sites, contacts = _response_sites(replay(), alignment, ligand)
         holo, bound, occupied = _condition(replay(), alignment, sites, bound=True)
-    apo, free, empty = _condition(_frames(draw, seq), alignment, sites, bound=False)
+    apo, free, empty = _condition(
+        _frames(draw, seq, condition="apo"), alignment, sites, bound=False
+    )
     displacement = np.linalg.norm(bound - free, axis=1)
     results = []
     for i, (site, a, b) in enumerate(zip(sites, empty, occupied, strict=True), 1):
@@ -379,8 +384,10 @@ def ligand_comparison(draw, seq, ligands):
     alignment = _Alignment(seq)
     # Keep the shared alignment reference independent of the input order.
     summaries = {
-        lig.smiles: _bound(_frames(draw, seq, lig), alignment, lig)
-        for lig in sorted(parsed, key=lambda ligand: ligand.parent)
+        lig.smiles: _bound(
+            _frames(draw, seq, lig, input_index=i, condition="ligand"), alignment, lig
+        )
+        for i, lig in sorted(enumerate(parsed), key=lambda item: item[1].parent)
     }
     pairs = []
     for a, b in combinations(parsed, 2):

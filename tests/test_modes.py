@@ -1,5 +1,6 @@
 """Synthetic receptor-aligned mode grouping and geometry checks."""
 
+import io
 import json
 from types import SimpleNamespace
 
@@ -138,6 +139,64 @@ def test_specified_stereo(smiles):
     assert "stereochemistry" in pose[1]["failures"]
 
 
+@pytest.mark.parametrize("legacy", [True, False])
+@pytest.mark.parametrize(
+    "requested,observed,match",
+    [
+        ("C/C=C/C", r"C/C=C\C", False),
+        ("C/C=C(/F)Cl", r"C/C=C(\F)Cl", False),
+        ("C/C=C(/F)Cl", "C/C=C(/F)Cl", True),
+        ("F[C@](Cl)(Br)I", "F[C@@](Cl)(Br)I", False),
+        ("F[C@](Cl)(Br)I", "F[C@](Cl)(Br)I", True),
+        ("[CH3:1][C@H:2]([OH:3])[CH3:4]", "CC(O)C", None),
+        ("[CH3:5][C@H:4]([OH:2])[CH2:1][CH3:3]", "C[C@H](O)CC", True),
+        ("CC=CC", r"C/C=C\C", None),
+    ],
+)
+def test_pose_and_export_check_stereo_without_moving_atoms(
+    model, legacy, requested, observed, match
+):
+    previous = Chem.GetUseLegacyStereoPerception()
+    try:
+        Chem.SetUseLegacyStereoPerception(legacy)
+        mol = Chem.AddHs(Chem.MolFromSmiles(observed))
+        assert rdDistGeom.EmbedMolecule(mol, randomSeed=42) == 0
+        xyz = Chem.RemoveHs(mol).GetConformer().GetPositions()
+        checks = pose_validity(requested, xyz, [[0, 0, 3.8]], ["C"])
+        assert ("stereochemistry" in checks["failures"]) == (match is False)
+        original = model.sample
+
+        def place(*args, **kwargs):
+            for frame in original(*args, **kwargs):
+                frame.coordinates[:4] = [0, 0, 3.8]
+                frame.coordinates[4:8] = [6, 0, 3.8]
+                frame.coordinates[8:12] = [0, 6, 3.8]
+                frame.coordinates[12:] = xyz
+                yield frame
+
+        model.sample = place
+        engine = DDE(model=model, num_samples=2)
+        (pose,) = engine.docking("GGG", requested, count=1)["complexes"]
+        (mode,) = engine.binding_modes("GGG", requested, count=1)["modes"]
+        assert "validation" not in pose
+        assert ("stereochemistry" in mode["validation"]["failures"]) == (match is False)
+        for row in (pose, mode):
+            assert row["stereochemistry_match"] is match
+            (saved,) = Chem.ForwardSDMolSupplier(io.BytesIO(row["ligand_sdf"].encode()))
+            assert saved.GetProp("OCDDE_INPUT_SMILES") == requested
+            assert [a.GetAtomMapNum() for a in saved.GetAtoms()] == [
+                a.GetAtomMapNum() for a in Chem.MolFromSmiles(requested).GetAtoms()
+            ]
+            status = {None: "unspecified", True: "match", False: "mismatch"}[match]
+            assert saved.GetProp("OCDDE_STEREOCHEMISTRY") == status
+            assert ("mismatch" in saved.GetProp("_Name")) == (match is False)
+            np.testing.assert_allclose(
+                saved.GetConformer().GetPositions(), xyz, atol=0.000051, rtol=0
+            )
+    finally:
+        Chem.SetUseLegacyStereoPerception(previous)
+
+
 def test_internal_geometry():
     x = [[0, 0, 0], [1.5, 0, 0], [1.5, 1.5, 0], [0, 0, 0]]
     assert "internal_clash" in pose_validity("CCCC", x, [[0, 0, 4]], ["N"])["failures"]
@@ -168,7 +227,7 @@ def test_bad_inputs(model):
 @pytest.mark.parametrize("salt_first", [False, True])
 @pytest.mark.parametrize("mobile", [False, True])
 def test_counterion_motion_does_not_change_docking(model, monkeypatch, salt_first, mobile):
-    from ocdde import analysis, run, sample
+    from ocdde import analysis, sample
 
     smiles = "[Cl-].C[NH3+]" if salt_first else "C[NH3+].[Cl-]"
     generate = model.sample
@@ -197,15 +256,8 @@ def test_counterion_motion_does_not_change_docking(model, monkeypatch, salt_firs
     selected = analysis.representatives(pool, count=2)
     assert selected["indices"].tolist() == [0, 4]
     assert selected["ligand_xyz"].shape == (2, 2, 3)
-    legacy = run(
-        "poses",
-        sequence="GGG",
-        ligand=smiles,
-        model=model,
-        num_samples=6,
-        count=2,
-        references=pool.xyz[[0, 4], 12:],
-        permutations=[[0, 1, 2]],
+    parent_slice = slice(13, 15) if salt_first else slice(12, 14)
+    rmsd = analysis.pose_rmsd(
+        selected["ligand_xyz"], pool.xyz[[0, 4], parent_slice], permutations=[[0, 1]]
     )
-    assert legacy["recovery"]["distinct_complete"]
-    np.testing.assert_allclose(legacy["ligand_xyz"], selected["ligand_xyz"])
+    assert analysis.pose_recovery(rmsd)["distinct_complete"]

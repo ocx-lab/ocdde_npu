@@ -6,11 +6,11 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.spatial.distance import pdist, squareform
 
+from ._ensemble import _sites
 from ._geometry import _Geometry, _parse_ligand
 from .dimensions import dimensions, pair_distribution
 from .gfep import cleft_distances, descending_ranks
 from .pockets import PROBES, probe_response
-from .sampling import _sites
 from .structure import ensemble_shift
 
 
@@ -107,7 +107,7 @@ def probe_scores(draw, seq, *, apo=None):
 
     def probes():
         for i, smiles in enumerate(PROBES):
-            holo = draw(seq, ligand=smiles)
+            holo = draw(seq, ligand=smiles, input_index=i, condition="probe")
             by_probe[:, i] = _mean_probe_contact(holo, smiles)
             retained.append(len(holo.xyz))
             yield holo

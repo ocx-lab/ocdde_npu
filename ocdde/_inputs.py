@@ -3,12 +3,14 @@
 import re
 from collections.abc import Mapping, Sequence
 
-from .sampling import normalize_sequence
+from ._validation import normalize_sequence
 
 
 def _variant(reference, value):
     if not isinstance(value, str) or not any(c.isdigit() for c in value):
         return normalize_sequence(value)
+    if not value.strip().isascii():
+        raise ValueError("Expected ASCII substitution codes")
     result = list(reference)
     seen = set()
     for edit in value.strip().upper().split(","):

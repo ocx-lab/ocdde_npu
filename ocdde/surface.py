@@ -5,7 +5,7 @@ from functools import lru_cache
 import numpy as np
 from scipy.spatial import cKDTree
 
-from .sampling import finite, positive
+from ._validation import finite, positive
 
 # Bondi radii for the standard protein heavy atoms.
 _VDW = {"C": 1.70, "N": 1.55, "O": 1.52, "S": 1.80}

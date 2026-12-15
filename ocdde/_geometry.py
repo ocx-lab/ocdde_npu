@@ -16,6 +16,8 @@ from rdkit import Chem, RDConfig, rdBase
 from rdkit.Chem import ChemicalFeatures
 from scipy.spatial.distance import cdist
 
+from ._validation import _validate_smiles_text
+
 
 @dataclass(frozen=True)
 class _Ensemble:
@@ -65,9 +67,19 @@ class _Ligand:
     acceptors: np.ndarray
 
 
+def _without_atom_maps(mol):
+    """Reassign stereochemistry without map labels, preserving the original for export."""
+    if not any(atom.HasProp("molAtomMapNumber") for atom in mol.GetAtoms()):
+        return mol
+    graph = Chem.Mol(mol)
+    for atom in graph.GetAtoms():
+        atom.SetAtomMapNum(0)
+    Chem.AssignStereochemistry(graph, cleanIt=True, force=True)
+    return graph
+
+
 def _parse_ligand(smiles: str) -> _Ligand:
-    if not isinstance(smiles, str) or not smiles or any(c.isspace() for c in smiles):
-        raise ValueError("Supply one nonempty SMILES string per ligand, without names or spaces")
+    _validate_smiles_text(smiles)
     with rdBase.BlockLogs():
         mol = Chem.MolFromSmiles(smiles)
     if (
@@ -87,8 +99,7 @@ def _parse_ligand(smiles: str) -> _Ligand:
     for i in parent:
         if elements[i] not in _RADII:
             raise ValueError(f"Unsupported ligand element {elements[i]}")
-    for atom in mol.GetAtoms():
-        atom.SetAtomMapNum(0)
+    mol = _without_atom_maps(mol)
     key = Chem.MolFragmentToSmiles(mol, atomsToUse=parent, canonical=True)
     donors = np.array(
         [a.GetAtomicNum() in (7, 8, 16) and a.GetTotalNumHs() > 0 for a in mol.GetAtoms()]
@@ -107,6 +118,14 @@ def _contact(gap: np.ndarray) -> np.ndarray:
     return np.exp(-4 * np.maximum(0.0, gap) ** 2)
 
 
+def _ligand_rows(atoms, elements):
+    """Match the full formulation in input order before selecting its parent."""
+    rows = [i for i, a in enumerate(atoms) if a.chain_id == "B"]
+    if tuple(atoms[i].element.upper() for i in rows) != elements:
+        raise ValueError("Sampler ligand heavy-atom order does not match SMILES")
+    return rows
+
+
 def _atom_rows(atoms, ligand, length):
     """Check the receptor and parent ligand without allocating pairwise matrices."""
     if {a.chain_id for a in atoms} != {"A", "B"}:
@@ -119,9 +138,7 @@ def _atom_rows(atoms, ligand, length):
     residues = np.array([atoms[i].res_id - 1 for i in protein])
     if set(residues) != set(range(length)):
         raise ValueError("Protein residue numbering does not match the input sequence")
-    ligand_rows = [i for i, a in enumerate(atoms) if a.chain_id == "B"]
-    if tuple(atoms[i].element.upper() for i in ligand_rows) != ligand.elements:
-        raise ValueError("Sampler ligand heavy-atom order does not match SMILES")
+    ligand_rows = _ligand_rows(atoms, ligand.elements)
     return protein, residues, np.array(ligand_rows)[ligand.indices]
 
 
@@ -129,7 +146,6 @@ class _Geometry:
     """Precompute atom correspondences and permitted contacts once per ligand."""
 
     def __init__(self, atoms, ligand: _Ligand, length: int):
-        self.atoms = tuple(atoms)
         self.protein, self.residues, self.ligand = _atom_rows(atoms, ligand, length)
         protein = [atoms[i] for i in self.protein]
         radii = np.array([_RADII[atoms[i].element.upper()] for i in self.ligand])
@@ -140,12 +156,7 @@ class _Geometry:
             self.polar
         ]
 
-    def measure(self, frame, contacts: np.ndarray) -> tuple[float, float]:
-        if tuple(frame.atoms) != self.atoms:
-            raise ValueError("Sampler atom order changed within an ensemble")
-        xyz = np.asarray(frame.coordinates, dtype=np.float64)
-        if xyz.shape != (len(self.atoms), 3) or not np.isfinite(xyz).all():
-            raise ValueError("Expected finite coordinates with shape (atoms, 3)")
+    def measure(self, xyz, contacts: np.ndarray) -> tuple[float, float]:
         distance, gap = self.contact_profile(xyz, contacts)
         apolar = _contact(gap.min(axis=1)[~self.polar])
         polar = _contact(np.where(self.partners, gap[self.polar], np.inf).min(axis=1))
@@ -166,13 +177,9 @@ def _measure(frames: Iterable, ligand: _Ligand, length: int, n: int) -> _Ensembl
     matched = np.empty(n)
     clearance = np.empty(n)
     geometry = None
-    count = 0
-    for count, frame in enumerate(frames, start=1):
-        if count > n:
-            raise ValueError("Sampler returned more frames than requested")
+    # The sampler adapter validates the count and atom order. Affinity keeps all n frames.
+    for i, (atoms, xyz, _) in enumerate(frames):
         if geometry is None:
-            geometry = _Geometry(frame.atoms, ligand, length)
-        matched[count - 1], clearance[count - 1] = geometry.measure(frame, contacts[count - 1])
-    if count != n:
-        raise ValueError(f"Sampler returned {count} frames, expected {n}")
+            geometry = _Geometry(atoms, ligand, length)
+        matched[i], clearance[i] = geometry.measure(xyz, contacts[i])
     return _Ensemble(contacts, matched, clearance)

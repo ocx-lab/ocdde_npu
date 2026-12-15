@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.stats import rankdata
 
-from .sampling import coordinates, finite, positions
+from ._validation import coordinates, finite, positions
 
 
 def operator(*, chain=False):
@@ -45,7 +45,7 @@ def relative_shift(reference, query, *, chain=False):
 
 
 def stability_shift(reference, variant):
-    """Score native-contact fractions against a fixed reference partition."""
+    """Score two 1D arrays of native-contact fractions using the reference partition."""
     a, b = finite(reference, 1, "reference Q"), finite(variant, 1, "variant Q")
     if any(x.min() < -1e-12 or x.max() > 1 + 1e-12 for x in (a, b)):
         raise ValueError("Native-contact fractions must be between zero and one")

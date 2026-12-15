@@ -1,36 +1,54 @@
 """Representative structures from ligand-free protein and RNA samples."""
 
 from contextlib import contextmanager
+from copy import deepcopy
 from tempfile import TemporaryFile
 
 import numpy as np
 
 from ._complex import pdb
+from ._ensemble import _sites
+from ._validation import normalize_sequence, positive, validate_seed
 from .cryptic import _pockets
-from .sampling import _sites, normalize_sequence, positive, validate_seed
-from .structure import align
+from .structure import _alignment_record, _fit_frame
 
 
 @contextmanager
 def _aligned(frames, length, site):
     """Store aligned structures on disk and read back one frame at a time."""
     with TemporaryFile() as spool:
-        offsets = []
-        for atoms, xyz, _ in frames:
-            if not offsets:
+        records = []
+        for frame in frames:
+            atoms, xyz, _ = frame
+            if not records:
                 rows = np.asarray(_sites(atoms, site, length))
                 reference = xyz[rows]
-            fitted = align(xyz[None, rows], reference, mobile=xyz[None])[0]
-            offsets.append(spool.tell())
+            fitted, transform = _fit_frame(xyz, rows, reference)
+            records.append((spool.tell(), transform, getattr(frame, "metadata", {})))
             np.save(spool, fitted, allow_pickle=False)
-        if not offsets:
+        if not records:
             raise ValueError("No retained frames")
 
         def read(index):
-            spool.seek(offsets[index])
+            spool.seek(records[index][0])
             return np.load(spool, allow_pickle=False)
 
-        yield atoms, rows, len(offsets), read
+        def export(index, local_site=None):
+            _, transform, metadata = records[index]
+            xyz = read(index)
+            if local_site is not None:
+                xyz, transform = _fit_frame(
+                    xyz, local_site.rows, local_site.reference, previous=transform
+                )
+            # One frame can represent multiple pockets. Copy only on export.
+            return dict(
+                **deepcopy(metadata),
+                index=index,
+                alignment=_alignment_record(transform),
+                pdb=pdb(atoms, xyz),
+            )
+
+        yield atoms, rows, len(records), read, export
 
 
 def _clusters(sites, count, seed):
@@ -70,23 +88,23 @@ def _ensemble(draw, seq, count, seed, *, rna):
     site = "C1'" if rna else "CA"
     spread = "medium_high" if rna else "low"
     frames = draw(seq, rna=rna, stream=True, spread=spread, quality="geometry")
-    with _aligned(frames, len(seq), site) as (atoms, rows, n, read):
+    with _aligned(frames, len(seq), site) as (_, rows, n, read, export):
         sites = np.empty((n, len(rows), 3))
         for index in range(n):
             # Ignore alignment roundoff at the precision of the exported PDB files.
             sites[index] = read(index)[rows].round(3)
         clusters = _clusters(sites, count, seed)
         for item in clusters:
-            item["pdb"] = pdb(atoms, read(item["index"]))
+            item.update(export(item["index"]))
     return dict(polymer="rna" if rna else "protein", site=site, retained=n, clusters=clusters)
 
 
-def protein_ensemble(draw, seq, *, count=5, seed=0):
+def protein_ensemble(draw, seq, *, count=5, seed=42):
     """Cluster protein samples on aligned Cα sites and return observed representatives."""
     return _ensemble(draw, seq, count, seed, rna=False)
 
 
-def rna_ensemble(draw, seq, *, count=5, seed=0):
+def rna_ensemble(draw, seq, *, count=5, seed=42):
     """Cluster RNA samples on aligned C1′ sites and return observed representatives."""
     return _ensemble(draw, seq, count, seed, rna=True)
 
@@ -98,7 +116,7 @@ def cryptic_pockets(draw, seq, *, count=5):
     if len(seq) < 4:
         raise ValueError("Need at least four residues to define a cavity")
     frames = draw(seq, stream=True, spread="low", quality="geometry")
-    with _aligned(frames, len(seq), "CA") as (atoms, rows, n, read):
+    with _aligned(frames, len(seq), "CA") as (atoms, rows, n, read, export):
         if n < 2:
             raise ValueError("Need at least two retained frames to detect cavity changes")
-        return _pockets(atoms, rows, n, read, count)
+        return _pockets(atoms, rows, n, read, export, count)

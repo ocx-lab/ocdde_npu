@@ -74,3 +74,70 @@ The free-volume window can include exterior solvent and sealed voids.
 The search favours enclosed sites and can miss shallow clefts. Inspect
 the representative structures before interpreting a change. Sampled
 opening alone does not establish a binding site or ligand accessibility.
+
+## Replaying a representative
+
+Each cluster, open or closed pocket structure, docking complex and binding
+mode includes the settings for one OpenComplex2 prediction. The zero-based
+`index` counts retained frames. Use `sample_index` to select the original
+sample before quality filtering. The `sample_seed` is the request seed
+OCDDE derived for this input. The ordered `spread_schedule` determines the
+active `spread` at that sample index. When `uses_a3m` is true, supply the
+same A3M file to the chain constructor with `a3m=path`. The output omits
+the file path and contents.
+
+Check `replay_complete` before using the example below. It is true when
+the prediction reported its original index, seed, grid size and effective
+`InferenceOptions`. The `sampling_options_source` field identifies the
+source of `sampling_options`.
+
+| Source | Meaning |
+| --- | --- |
+| `prediction` | Options reported by the sampler for this frame, including any wrapper overrides |
+| `request` | Options passed by OCDDE to a sampler that did not report effective settings |
+| `unknown` | No verified options available from a custom sampler. The dictionary is empty |
+
+For incomplete records, recover missing settings from the original run
+before replaying. The flag covers the sampling parameters only. Keep the
+original inputs, weights and execution environment separately.
+
+For example, replay the first protein cluster with the same single-process
+OC2 model, input sequence and optional alignment file. Here the original
+input used only the sequence.
+
+```python
+import numpy as np
+import opencomplex2 as ocsampler
+
+row = protein["clusters"][0]
+if not row["replay_complete"]:
+    raise ValueError("Check the original sampling settings before replay")
+target = ocsampler.Protein(protein_seq)
+frame = engine.model.predict(
+    target,
+    seed=row["sample_seed"],
+    sample_index=row["sample_index"],
+    spread=row["spread_schedule"],
+    options=ocsampler.InferenceOptions(**row["sampling_options"]),
+)
+fit = row["alignment"]
+xyz = np.asarray(frame.coordinates) @ fit["rotation"] + fit["translation"]
+```
+
+For an SP2 sample, use the OC2 model with the original grid width on all
+four ranks. Run the same `model.predict` call on each rank and apply the
+alignment only on rank zero. The sampler from `dde.parallel_sampler` drives
+OCDDE requests and does not expose the underlying model's `predict` method.
+
+For RNA use `ocsampler.RNA(rna_seq)`. For docking or binding modes, pass
+`ocsampler.Complex([target, ocsampler.Ligand(smiles=ligand)])` with the
+original SMILES. Keep the same checkpoint, sampler build, device,
+parallelism (`sp_size`) and compilation settings for reproducibility.
+For installations from Git, `sampler_commit` records the full Git commit
+when the installer provides it. It is `null` when unavailable, including for
+most local checkouts and wheels. In that case, keep the exact source revision
+or wheel digest alongside `sampler_version` to distinguish builds that share
+a version number. Each representative has its own copy of the replay settings.
+The recorded rotation and translation map row vectors in Å into the
+exported coordinate system. For pockets this includes both the global
+and local fits. PDB coordinates are rounded to 0.001 Å.

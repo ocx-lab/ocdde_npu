@@ -6,10 +6,13 @@ This repository provides the **OCDDE (DDE)** task harness for NPUs. It uses
 [OpenComplex2-FlagOS](https://github.com/ocx-lab/OpenComplex2-FlagOS),
 the FlagOS implementation of the OpenComplex2 (OC2) foundation model.
 
-Give DDE a sequence, ligand SMILES or a set of variants. DDE requests
-structural samples from OpenComplex2-FlagOS, applies the filters for each
-task and computes the requested scores or rankings. Use `ocdde.analysis`
-to work directly with existing coordinates, features or annotations.
+Give DDE a sequence, ligand SMILES or a set of variants. DDE prepares the
+conditions for each task, requests structural samples from OC2, filters the
+samples and computes the requested scores or rankings. Both run locally.
+
+For existing coordinates, features or annotations, use
+[`ocdde.analysis`](#analysis-without-a-sampler). Offline analysis works
+without PyTorch, OC2 or its weights.
 
 For CPU or CUDA inference, use [ocdde](https://github.com/ocx-lab/ocdde).
 Both repositories install the `ocdde` package, so use separate Python
@@ -17,7 +20,10 @@ environments if you need both.
 
 ## Ascend 910C with FlagOS
 
-Clone the harness with its pinned OpenComplex2-FlagOS submodule.
+Clone the harness with its pinned OpenComplex2-FlagOS submodule. DDE needs
+the OC2 build that provides `parse_spread`, `Protein.residue_names`,
+`RNA.residue_names`, `Ligand.heavy_atom_names` and `Prediction.sampling_options`.
+Different builds can share a version number.
 
 ```bash
 git clone --recurse-submodules https://github.com/ocx-lab/ocdde_npu.git
@@ -26,7 +32,7 @@ cd ocdde_npu
 ```
 
 On the compute node, prepare the AArch64 Python, CANN, Torch-FL and FlagCX
-environment described in the [FlagOS installation guide](https://github.com/ocx-lab/OpenComplex2-FlagOS/blob/a2f346ba4e0a38429ae9f89cde28afefb823cff5/docs/flagos.md).
+environment described in the [FlagOS installation guide](https://github.com/ocx-lab/OpenComplex2-FlagOS/blob/0bfcd74fabc69755799ed949a94b25e0e7ea2fa7/docs/flagos.md).
 Use a clean environment with only one device plugin. Build the bundled
 AscendC kernels before installing the local sampler.
 
@@ -35,16 +41,26 @@ source /usr/local/Ascend/cann/set_env.sh
 source OpenComplex2-FlagOS/tools/ascend/activate.sh
 (cd OpenComplex2-FlagOS && python tools/ascend/build.py --soc Ascend910_9382 --jobs 8)
 python -m pip install './OpenComplex2-FlagOS[ligands]' '.[sampler]'
+```
+
+Download `oc2_params.pt` from
+[`ocxlabs/OpenComplex2`](https://huggingface.co/ocxlabs/OpenComplex2)
+and keep it outside the checkout. The expected SHA-256 is
+`6ab328216647e38d1370e3d73d7997d3f481657de6a3220a5f9388a1a1f087a3`.
+Set the path and choose an idle logical device for a first prediction.
+
+```bash
 export ASCEND_RT_VISIBLE_DEVICES=0
 export OCDDE_CHECKPOINT=/path/to/oc2_params.pt
 ocdde predict flexibility --seq GAGGAG --device flagos --num-samples 2
 ```
 
-Repeat the two environment setup commands and exports in new shells.
-Choose an idle logical device. This example uses one process and one logical
-device (SP1). In Python use `dde.DDE(device="flagos", num_samples=2)`.
+Repeat the two `source` commands and exports in new shells.
+This example uses one process and one logical device (SP1). In Python use
+`dde.DDE(device="flagos", num_samples=2)`.
 The CLI and Python API default to `flagos`. AscendC kernels are precompiled, with
-`torch.compile` disabled. Keep weights outside the checkout.
+`torch.compile` disabled. See [checkpoint lookup](docs/predictions.md#inputs-and-defaults)
+for other ways to supply the weights.
 
 ### SP2 on Ascend 910C
 
@@ -63,12 +79,11 @@ TORCH_DEVICE_BACKEND_AUTOLOAD=0 python -m torch.distributed.run \
 This loads Torch-FL in the four workers and keeps plugin diagnostics from
 the launcher out of the JSON output. Only rank zero reads the request,
 runs the analysis and prints the result. All ranks participate in each
-indexed sampling request. The same `--sp-size 2` option works with the
-legacy affinity CLI and sequence-based `ocdde run` requests.
+indexed sampling request.
 
 Keep the grid width fixed when reproducing samples. OpenComplex2 partitions
 noise by rank, so SP1 and SP2 can produce different structures with the same
-seed. See [sequence parallelism](https://github.com/ocx-lab/OpenComplex2-FlagOS/blob/a2f346ba4e0a38429ae9f89cde28afefb823cff5/docs/inference.md#sequence-parallelism).
+seed. See [sequence parallelism](https://github.com/ocx-lab/OpenComplex2-FlagOS/blob/0bfcd74fabc69755799ed949a94b25e0e7ea2fa7/docs/inference.md#sequence-parallelism).
 
 For Python, launch the script with the same four processes and enter
 the context on every rank. Keep all predictions inside the context.
@@ -117,9 +132,42 @@ shift = engine.ligand_response("GAGGAG", "CCO")
 The first prediction loads the model. Subsequent calls on the same engine
 reuse it. You can also pass `DDE(checkpoint="...")` or `DDE(model=model)`.
 For a single call, use `dde.predict("flexibility", seq="GAGGAG", num_samples=2)`.
-The sampler extra includes scikit-learn for clustering. Install the pinned
-submodule in the same command to select the FlagOS build of `opencomplex2`.
-The adapter prefers `opencomplex2` and supports the legacy `opencomplex` name.
+
+If you already use OC2, pass the loaded foundation model directly to the harness.
+
+```python
+import os
+
+import opencomplex2 as ocsampler
+from ocdde import DDE
+
+model = ocsampler.load_model(os.environ["OCDDE_CHECKPOINT"], device="flagos")
+engine = DDE(model=model, num_samples=6)
+report = engine.predict("affinity", seq="GAG", ligands=["CCO", "CCCO"], include_metadata=True)
+```
+
+Pass a single-process model (`sp_size=1`) or the rank-zero sampler from
+[`dde.parallel_sampler`](#sp2-on-ascend-910c). The sampling call accepts
+`target`, `num_samples`, `seed` and `spread`. Tasks that adjust self-conditioning
+also require the `options` keyword.
+If you wrap the sampler, forward each prediction's original index, seed,
+spread, grid size and `sampling_options` to preserve its
+[replay settings](docs/ensembles.md#replaying-a-representative).
+Keep the exact source revisions or wheel digests of both packages for replay.
+
+Use [chunking](docs/predictions.md#execution-settings) to limit memory
+use without writing a sampler wrapper. To include package
+fingerprints and per-request settings, use `engine.predict(..., include_metadata=True)`
+or `ocdde predict ... --include-metadata`. Use each request's
+[condition and input index](docs/predictions.md#run-metadata) to match it to
+the original panel. Direct task methods keep their usual return fields.
+
+Sequences work on their own. To supply a local alignment, pass
+`engine.protein_ensemble("GAGGAG", a3m="query.a3m")` or add `--a3m query.a3m`
+to a single-sequence prediction. See [alignment inputs](docs/predictions.md#optional-alignments)
+for panels. Exported representatives include the original sample seed, index,
+spread schedule and coordinate transform for [replay](docs/ensembles.md#replaying-a-representative).
+The package ships code only.
 
 ## Predictions
 
@@ -161,6 +209,12 @@ require separate parameters. All default methods work without these add-ons.
 
 ### Command line
 
+Use `ocdde predict` for requests that need OC2 and `ocdde analysis` for
+precomputed inputs. These replace `ocdde run`. For the earlier standalone
+affinity command, use `ocdde predict affinity`. In Python, migrate `dde.run`
+to `dde.predict` or `dde.analysis.run` and `dde.predict_affinity` to
+`engine.affinity`.
+
 Repeat `--variant` for each variant, `--ligand` for a ligand series or
 `--seq` for multiple sequences. You can also pass a JSON file or pipe a
 JSON object to standard input. The command writes JSON to standard output.
@@ -176,7 +230,7 @@ printf '%s\n' '{"seq":"GAGGAG","ligand":"CCO","count":2}' | ocdde predict dockin
 
 ## Analysis without a sampler
 
-For precomputed inputs, install `python -m pip install '.[analysis]'`.
+For precomputed inputs, install `python -m pip install .`.
 Use `ocdde analysis --list` to see the 24 offline analyses. They cover
 reference recovery, landscape comparisons, ontology statistics, classifier
 features and other numerical readouts. No model or checkpoint is needed.
@@ -192,16 +246,17 @@ print(matches["distinct_matches"])
 printf '%s\n' '{"rmsd":[[0.5,4.0],[3.2,1.2]]}' | ocdde analysis poses -
 ```
 
-See the [analysis and compatibility reference](docs/tasks.md) for array shapes
-and JSON fields. Earlier `dde.run`, `ocdde run`, `dde.predict_affinity` and
-`ocdde --sequence ... --ligand ...` calls are still available. The public
-prediction catalogue is now `dde.TASKS`. Use `dde.analysis.TASKS` for offline
-inputs.
+See the [analysis reference](docs/tasks.md) for array shapes, JSON fields
+and examples that combine `dde.sample` with `dde.analysis`. Use `dde.TASKS`
+for the prediction catalogue and `dde.analysis.TASKS` for offline tasks.
 
 ## Affinity scoring
 
 Use one linear protein with standard one-letter amino acid codes. Each ligand
 must have a distinct parent molecule. Give an explicit stereoisomer when known.
+Supply one ASCII SMILES per ligand without whitespace or trailing names.
+Atom map numbers do not distinguish parent molecules or determine
+stereochemistry. Results retain the original input SMILES.
 For salts, the sampler sees the full SMILES and scoring uses the largest
 connected heavy-atom fragment. A tie for largest fragment raises an error.
 Supported parent elements are B, C, N, O, F, Si, P, S, Cl, Se, Br and I.
@@ -212,7 +267,9 @@ Supported parent elements are B, C, N, O, F, Si, P, S, Cl, Se, Br and I.
 2. Pool all ligands equally, including the one being scored. For each pose,
    measure contact with the shared pocket, chemically matched ligand contact
    and steric clearance. The shared pocket weights each residue by its mean
-   contact across the pool.
+   contact across the pool. DDE uses accurate summation for the profile
+   and pocket dot products so array layout and frame order do not split
+   ties. Results follow the input ligand order.
 3. Set one bit per measure when its value strictly exceeds the pooled
    two-thirds quantile. This gives eight states. Smooth the ligand and mean
    reference occupancies with the same Hamming-distance kernel, using unit
@@ -232,6 +289,10 @@ The offline tests use synthetic inputs and require no checkpoint or sampler.
 python -m pip install '.[test]'
 python -m pytest -q
 ```
+
+The additional `tests/test_opencomplex2.py` checks run when OpenComplex2 is
+installed. They exercise its public types and call signatures with synthetic
+coordinates. No weights or database downloads are needed.
 
 ## License
 

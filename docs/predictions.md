@@ -15,11 +15,13 @@ The CLI serializes arrays as lists and missing values as `null`.
   such as `A2G`. Separate multiple substitutions in one variant with commas.
   For example, `{"seq":"GAGGAG","variants":{"one":"A2G","two":"A2G,A5G"}}`.
   All edits refer to the supplied parent. Omit the parent from the panel.
-- Set `checkpoint` or `OCDDE_CHECKPOINT` once, or pass an already loaded
-  `model`. The CLI accepts `--checkpoint`, `--num-samples`, `--seed` and
-  `--device`. Defaults are 30 attempts per ensemble, 1000 per ligand for
-  gFEP affinity, 10 for the optional affinity head, seed 42 and device `flagos`.
-  Use `cpu` for CPU inference. When using direct sequence flags, put optional
+- An explicit `checkpoint` takes precedence over `OCDDE_CHECKPOINT`.
+  Otherwise OC2 checks `OC2_CHECKPOINT` and then its package directory
+  for `oc2_params.pt`. Passing a loaded `model` skips checkpoint lookup.
+- The CLI accepts `--checkpoint`, `--num-samples`, `--seed`, `--device` and
+  `--sp-size`. Defaults are 30 attempts per ensemble, 1000 per ligand for
+  gFEP affinity, 10 for the optional affinity head, seed 42, device `flagos`
+  and a grid width of 1. When using direct sequence flags, put optional
   settings in `--count`, `--validate`, `--method` or `--min-valid-frames` where
   applicable. When using JSON, include task settings in the JSON object.
 - A request has one seed. Each sequence and ligand combination has its
@@ -28,7 +30,133 @@ The CLI serializes arrays as lists and missing values as `null`.
 - The geometry filter requires a valid bond fraction of at least 0.99 and
   reconstruction loss at most 0.0005. Each requested spread must retain at
   least one frame. Increase the number of attempts if filtering removes
-  a spread. Distances are in Å.
+  a spread. OCDDE also checks each reported spread against the requested
+  schedule at the original sample index before filtering. Distances are in Å.
+
+## Execution settings
+
+OpenComplex2 owns model loading, feature construction, sampling, reconstruction
+and raw diagnostics. OCDDE chooses the task's spread schedule, self-conditioning
+overrides, random streams, quality filters and readout. All native predictions,
+including affinity, use the same streaming adapter. Affinity keeps every
+requested frame so that all ligands have equal sample counts.
+
+```python
+import ocdde as dde
+
+engine = dde.DDE(num_samples=6, chunk_size=128)
+report = engine.predict("affinity", seq="GAG", ligands=["CO", "CCO"], include_metadata=True)
+print(report["run_metadata"]["requests"])
+```
+
+- For a single process, pass an OC2 model with `sp_size=1` or let OCDDE load it.
+  For [SP2 on Ascend 910C](../README.md#sp2-on-ascend-910c), enter
+  `dde.parallel_sampler(sp_size=2)` on all four ranks and pass its sampler
+  to `DDE(model=...)` on rank zero. Only rank zero reads the CLI request,
+  consumes the predictions and writes the result. All ranks run OC2.
+- Use a positive `chunk_size` (`--chunk-size`) to limit the number of tokens
+  processed at once in network stages that support chunking. This option
+  also works with `dde.sample`.
+- FlagOS uses precompiled AscendC kernels and fused QKV projections.
+  Leave `compile` and `online_qkv` off. FlagOS rejects `--compile` and
+  `--online-qkv`. On CPU, `--compile` enables attention compilation and
+  `--online-qkv` recomputes projections per tile with a positive `--chunk-size`.
+  When supplying `model=`, configure compilation at model load time.
+- A custom sampler must expose `sp_size=1` and accept `options` for tasks
+  with explicit options or memory controls. Merge overrides with the supplied `InferenceOptions` and
+  report the effective settings in each prediction's `sampling_options`.
+  Supply an `InferenceOptions` instance or its complete `dataclasses.asdict`
+  representation. OCDDE checks requested fields **before** filtering and
+  validates complete mappings with the installed OC2 constructor. Mappings
+  with missing or extra keys are recorded as `unknown` and cannot establish
+  complete replay settings.
+- Forward `request_seed` and `sample_index` on each frame. Within one draw,
+  DDE rejects a repeated pair before quality filtering, even if the first
+  frame failed the filter. Distinct indices may have identical coordinates.
+  If a wrapper omits the seed or index, DDE uses the requested seed or
+  zero-based stream position for the check. It cannot detect a replay
+  hidden by missing indices. These frames have `replay_complete=False`.
+- Forward the original `spread` and complete atom labels for every frame.
+  DDE uses `opencomplex2.parse_spread` for the schedule and checks the
+  reported spread before quality filtering, including single-spread requests.
+  Chain A must cover every requested residue with one-based residue numbers
+  and names matching OC2's `Protein.residue_names` or `RNA.residue_names`.
+  Include chain B only for a ligand request. Keep its atoms in input SMILES
+  heavy-atom order, including counterions. DDE checks the chain set, residue
+  labels and `Ligand.heavy_atom_names` before filtering or selecting sites.
+  Keep the atom order fixed across frames. Cache keys must include the full
+  inputs since different ligands can share the same atom labels.
+- Supply coordinates in angstroms. Collected ensembles keep OC2's `float32`
+  precision and widen the array when a retained frame needs more precision.
+  An integer first frame does not truncate later fractional coordinates.
+
+## Run metadata
+
+Use `include_metadata=True` with `engine.predict` or `dde.predict`, or add
+`--include-metadata` to `ocdde predict`. The extra `run_metadata` field includes
+the task, seed, package versions, available Git commits and SHA-256 fingerprints
+of each package's top-level Python sources. The source fingerprint hashes
+sorted filenames, each followed by a zero byte and the binary SHA-256 of
+that file. Changes under `opencomplex2/ascend/` and compiled kernels are
+outside this fingerprint. Keep the submodule commit and kernel build details
+for replay.
+Unavailable build fields are null. The parallel sampler reports the compilation
+setting used at model load time. Other injected models report null for this field.
+An external affinity head that bypasses OC2 has no OC2 record or draw requests.
+
+Each entry in `requests` describes one draw in execution order. It includes
+the requested and reported seeds, grid width (`sp_size`), spread schedule, filter, A3M usage,
+attempted and retained counts and the [source of the sampling options](ensembles.md#replaying-a-representative).
+If settings differ across frames, the source is `mixed` and the options are
+null. The reported seed is null when missing or inconsistent across frames.
+The record omits raw inputs, paths, URLs and weights. Keep the original
+inputs, checkpoint digest and execution environment separately for replay.
+
+Use `condition` and `input_index` together to match requests to the original
+inputs. Indices start at zero and follow the input list or mapping insertion
+order, even when DDE sorts the sampling order or ranks results. For example,
+`ligand_comparison` on `["CO", "CCO"]` samples `CCO` first. The first request
+therefore has `condition="ligand"` and `input_index=1`.
+
+| Prediction | `condition` | What `input_index` selects |
+| --- | --- | --- |
+| `affinity`, `hit_screening`, `ligand_comparison` | `ligand` | Input ligand |
+| `stability`, `binding_response` | `reference`, `variant` | Parent at 0 or position in `variants` |
+| `contact_screening` | `target` | Position in `sequences` |
+| `target_screening` | `inhibitor`, `atp`, `adp` | Same target index for all three conditions |
+| `conformational_response` | `seq_a`, `seq_b` | First chain at 0, second at 1 |
+| `pockets` | `apo`, `probe` | Apo at 0 or position in `ocdde.pockets.PROBES` |
+| `ligand_response` | `holo`, `apo` | Same input at 0 for both conditions |
+| Other single-input predictions | `sequence` or `holo` | Sole input at 0 |
+
+## Optional alignments
+
+Omit `a3m` for query-only sampling. For a single protein or RNA, supply an
+unpaired A3M file with a matching uppercase query. Use lowercase insertions
+only in hit rows. Pass a path to `DDE(a3m=path)`,
+an individual prediction method, `ocdde.predict` or `ocdde.sample`.
+A per-call path overrides the engine default.
+Repeated draws for that sequence reuse the same path across ligand and
+probe conditions. An external affinity head manages its own inputs and
+does not accept `a3m`.
+
+```sh
+ocdde predict protein_ensemble --seq GAGGAG --a3m query.a3m
+ocdde predict affinity --seq GAGGAG --ligand CCO --a3m query.a3m
+```
+
+For distinct sequences use a mapping keyed by **full uppercase sequence**,
+including the reference and every resolved variant. Use `None` in Python or
+`null` in JSON for a sequence with no alignment. Missing keys or a shared
+path argument for a multi-sequence task raise an error before sampling.
+
+```python
+result = engine.stability("GAG", ["A2G"], a3m={"GAG": "parent.a3m", "GGG": None})
+```
+
+In a CLI request, supply a mapping in the JSON object. For one sequence use
+either the JSON `a3m` field or `--a3m`. Paths are relative to the working
+directory. Input files remain local.
 
 ## Contact consistency
 
@@ -84,6 +212,9 @@ the placement of an insertion or deletion ambiguous.
 Each row in `results` identifies the `variant` and includes `score`, `rank`,
 `mean_reference_q`, `mean_variant_q`, `edges` and `shift`. Higher scores rank
 as more stable. Variant and kinase rankings use average ranks for ties.
+
+For existing ensembles or native-contact fractions, use the
+[offline stability functions](tasks.md#stability).
 
 ### binding_response(seq, variants, ligand)
 
@@ -154,10 +285,21 @@ selects up to `count` representatives (default 5).
 Each item in `complexes` contains the zero-based retained frame `index` and
 `pdb` text for that same protein and ligand, chains A and B. The matching
 `ligand_sdf` record uses the aligned chain B coordinates and the input
-molecular graph. Use the SDF for downstream chemistry. PDB readers differ
+molecular graph. Check `stereochemistry_match` before using the SDF for
+downstream chemistry. PDB readers differ
 in how they handle repeated CONECT entries and formal charges. Order follows
 the retained frames. No confidence ranking is implied. Full frames are
 spooled to a temporary file during selection and removed when the call finishes.
+Use `sample_index` and `sample_seed` to [replay the original prediction](ensembles.md#replaying-a-representative).
+
+Every docking and binding-mode export checks the specified tetrahedral
+and E/Z configurations after reading back the 3D SDF, even with
+`validate=False`. The value is `true` for agreement, `false` for a mismatch
+and `null` if no supported stereochemistry was specified. The SDF stores
+`OCDDE_INPUT_SMILES` and `OCDDE_STEREOCHEMISTRY` (`match`, `mismatch` or
+`unspecified`). A mismatch is also flagged in the SDF title. The exported
+coordinates remain as predicted after alignment. A mismatch means a 3D
+reader may interpret the pose as a different stereoisomer.
 
 ```python
 from pathlib import Path

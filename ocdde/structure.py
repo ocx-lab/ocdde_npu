@@ -1,13 +1,27 @@
 """Rigid-body alignment, core fluctuations and transport between ensembles."""
 
+from math import fsum
+
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from .sampling import coordinates, finite, positions, positive, variant_items
+from ._validation import (
+    coordinates,
+    finite,
+    positions,
+    positive,
+    stream_seed,
+    validate_seed,
+    variant_items,
+)
 
 
 def align(xyz, reference, sites=None, *, mobile=None):
     """Fit each frame to a common reference. Apply that transform to mobile if given."""
+    return _fit(xyz, reference, sites, mobile=mobile)[0]
+
+
+def _fit(xyz, reference, sites=None, *, mobile=None):
     x = coordinates(xyz)
     target = finite(reference, 2, "reference")
     if target.shape != x.shape[1:]:
@@ -25,7 +39,26 @@ def align(xyz, reference, sites=None, *, mobile=None):
     cov = (a - center).transpose(0, 2, 1) @ (b - origin)
     u, _, vt = np.linalg.svd(cov)
     u[:, :, -1] *= np.sign(np.linalg.det(u @ vt))[:, None]
-    return (y - center) @ (u @ vt) + origin
+    rotation = u @ vt
+    return (y - center) @ rotation + origin, rotation, center, origin
+
+
+def _fit_frame(xyz, rows, reference, *, previous=None):
+    """Align one structure and retain its transform from raw sampler coordinates."""
+    fitted, rotations, centers, origin = _fit(xyz[None, rows], reference, mobile=xyz[None])
+    rotation = rotations[0]
+    translation = origin - centers[0, 0] @ rotation
+    if previous is not None:
+        # A local cavity fit follows the whole-protein fit. Points are row vectors.
+        first_rotation, first_translation = previous
+        translation = first_translation @ rotation + translation
+        rotation = first_rotation @ rotation
+    return fitted[0], (rotation, translation)
+
+
+def _alignment_record(transform):
+    rotation, translation = transform
+    return dict(rotation=rotation.tolist(), translation=translation.tolist())
 
 
 def invariant_core(xyz, *, min_sites=25, cutoff=150.0):
@@ -116,10 +149,11 @@ def ensemble_shift(reference, variant, *, draws=None, seed=42):
 
 def shift_panel(reference, variants, *, draws=None, seed=42):
     """Centre per-substitution EMDs on the mean of the supplied panel."""
+    validate_seed(seed)
     values = {}
-    positions_by_name = {}
+    by_site = {}
     ref = reference.sites()
-    for i, (name, other) in enumerate(variant_items(variants)):
+    for name, other in variant_items(variants):
         diff = [
             k
             for k, (a, b) in enumerate(zip(reference.sequence, other.sequence, strict=True), 1)
@@ -127,12 +161,13 @@ def shift_panel(reference, variants, *, draws=None, seed=42):
         ]
         if len(diff) != 1:
             raise ValueError("Each panel member must differ at exactly one position")
-        positions_by_name[name] = diff[0]
-        values[name] = ensemble_shift(ref, other.sites(), draws=draws, seed=seed + i)
-    mean = float(np.mean(list(values.values())))
+        by_site.setdefault(diff[0], []).append(name)
+        values[name] = ensemble_shift(
+            ref, other.sites(), draws=draws, seed=stream_seed(seed, other.sequence)
+        )
+    mean = fsum(values.values()) / len(values)
     centered = {k: v - mean for k, v in values.items()}
-    by_site = {
-        p: float(np.mean([centered[k] for k in values if positions_by_name[k] == p]))
-        for p in sorted(set(positions_by_name.values()))
+    mean_by_position = {
+        p: fsum(centered[k] for k in names) / len(names) for p, names in sorted(by_site.items())
     }
-    return dict(emd=values, centered=centered, mean_by_position=by_site)
+    return dict(emd=values, centered=centered, mean_by_position=mean_by_position)

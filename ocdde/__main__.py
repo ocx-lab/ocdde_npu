@@ -5,17 +5,11 @@ import json
 import sys
 from collections.abc import Sequence
 from contextlib import contextmanager, redirect_stdout
-from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
 
 from . import analysis
-from .affinity import predict_affinity
-from .api import LEGACY_TASKS, run
-from .parallel import parallel_sampler
-from .prediction import DDE, TASKS
-from .sampling import DEFAULT_DEVICE
 
 
 def _encode(value):
@@ -71,37 +65,78 @@ def _fields(args):
     return values
 
 
-def _device_options(parser):
+def _execution_flags(parser):
+    from .sampling import DEFAULT_DEVICE
+
     parser.add_argument(
         "--device", default=DEFAULT_DEVICE, help="flagos, flagos:N or cpu (default: %(default)s)"
     )
     parser.add_argument("--sp-size", type=int, default=1, help="Sequence parallel grid width")
+    parser.add_argument("--chunk-size", type=int, help="OC2 attention tile width in tokens")
+    parser.add_argument(
+        "--online-qkv", action="store_true", help="Requires --chunk-size, unavailable on FlagOS"
+    )
+    parser.add_argument(
+        "--compile", action=argparse.BooleanOptionalAction, default=None, help="Off on FlagOS"
+    )
 
 
 @contextmanager
 def _source(args):
     if args.sp_size == 1:
-        yield {"checkpoint": args.checkpoint}
-    else:
-        with parallel_sampler(args.checkpoint, device=args.device, sp_size=args.sp_size) as model:
-            yield {"model": model} if model is not None else None
+        yield {"checkpoint": args.checkpoint, "compile": args.compile}
+        return
+
+    from .parallel import parallel_sampler
+
+    with parallel_sampler(
+        args.checkpoint, device=args.device, sp_size=args.sp_size, compile=args.compile
+    ) as model:
+        yield {"model": model} if model is not None else None
+
+
+def _predict(args, source):
+    from .prediction import DDE
+
+    values = _fields(args)
+    if args.a3m is not None:
+        if "a3m" in values:
+            raise ValueError("Supply a3m once, in JSON or with --a3m")
+        values["a3m"] = args.a3m
+    engine = DDE(
+        **source,
+        chunk_size=args.chunk_size,
+        online_qkv=args.online_qkv,
+        device=args.device,
+        num_samples=args.num_samples,
+        seed=args.seed,
+    )
+    return engine.predict(args.task, include_metadata=args.include_metadata, **values)
 
 
 def _run(mode, argv):
-    tasks = {"predict": TASKS, "analysis": analysis.TASKS, "run": LEGACY_TASKS}[mode]
+    if mode == "analysis":
+        tasks = analysis.TASKS
+    else:
+        from .prediction import TASKS
+
+        tasks = TASKS
     if argv == ["--list"]:
         return _list(tasks)
     parser = argparse.ArgumentParser(prog=f"ocdde {mode}")
     parser.set_defaults(mode=mode)
-    parser.add_argument(
-        "task", choices=sorted(tasks.keys() | TASKS.keys() if mode == "run" else tasks)
-    )
+    parser.add_argument("task", choices=sorted(tasks))
     parser.add_argument(
         "input",
         nargs="?" if mode == "predict" else None,
         help="Input JSON object, or - for standard input",
     )
     if mode == "predict":
+        parser.add_argument(
+            "--include-metadata",
+            action="store_true",
+            help="Include run settings and package fingerprints",
+        )
         parser.add_argument(
             "--seq", action="append", default=[], help="Sequence, repeat for a panel or comparison"
         )
@@ -122,9 +157,9 @@ def _run(mode, argv):
             default=[],
             help="Full sequence or substitutions, repeat for a panel",
         )
-    if mode != "analysis":
+        _execution_flags(parser)
         parser.add_argument("--checkpoint", "--ckpt", type=Path)
-        _device_options(parser)
+        parser.add_argument("--a3m", type=Path, help="Optional alignment for one sequence")
         parser.add_argument("--num-samples", type=int)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
@@ -132,17 +167,11 @@ def _run(mode, argv):
         if mode == "analysis":
             result = analysis.run(args.task, seed=args.seed, **_fields(args))
         else:
+            # Keep device diagnostics out of JSON and let rank zero alone read stdin.
             with redirect_stdout(sys.stderr), _source(args) as source:
                 if source is None:
                     return
-                values = _fields(args)
-                options = dict(
-                    **source, device=args.device, num_samples=args.num_samples, seed=args.seed
-                )
-                if mode == "predict":
-                    result = DDE(**options).predict(args.task, **values)
-                else:
-                    result = run(args.task, **options, **values)
+                result = _predict(args, source)
         print(json.dumps(result, allow_nan=False, default=_encode))
     except (ValueError, TypeError, KeyError, OSError, ImportError, RuntimeError) as exc:
         parser.error(str(exc))
@@ -151,62 +180,17 @@ def _run(mode, argv):
 def main(argv: Sequence[str] | None = None) -> None:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv == ["--list"]:
-        return _list(TASKS)
-    if argv and argv[0] in ("predict", "analysis", "run"):
-        return _run(argv[0], argv[1:])
-    if not argv or argv[0] in ("--help", "-h"):
-        print(
-            "ocdde predict TASK [request.json | - | --seq SEQ ...] [options]\n"
-            "ocdde analysis TASK request.json|- [--seed SEED]\n"
-            "ocdde run TASK request.json|- [options]  (compatibility)\n"
-            "Use ocdde --list or ocdde analysis --list to see tasks.\n"
-            "Use ocdde predict --help for prediction options."
-        )
-        return
+        return _run("predict", argv)
     parser = argparse.ArgumentParser(
         prog="ocdde",
-        epilog="Use ocdde --list for all tasks and ocdde run --help for JSON inputs.",
-        description="Rank related ligands on one protein. A lone ligand yields geometry only.",
+        description="Use ocdde predict --list or ocdde analysis --list to see tasks.",
     )
-    parser.add_argument("--sequence", "--seq", required=True, help="Protein sequence")
-    parser.add_argument(
-        "--ligand",
-        "--smiles",
-        action="append",
-        required=True,
-        help="SMILES. Repeat for a relative affinity ranking",
-    )
-    parser.add_argument(
-        "--checkpoint", "--ckpt", type=Path, required=True, help="Local OC2 weights"
-    )
-    parser.add_argument(
-        "--num-samples", type=int, default=1000, help="Frames per ligand (default 1000)"
-    )
-    parser.add_argument("--seed", type=int, default=42)
-    _device_options(parser)
-    args = parser.parse_args(argv)
-    try:
-        # Device plugins may print diagnostics during lazy initialization.
-        with redirect_stdout(sys.stderr), _source(args) as source:
-            if source is None:
-                return
-            results = predict_affinity(
-                args.sequence,
-                args.ligand,
-                **source,
-                device=args.device,
-                num_samples=args.num_samples,
-                seed=args.seed,
-            )
-    except (ValueError, ImportError, OSError, RuntimeError) as exc:
-        parser.error(str(exc))
-    report = {
-        "mode": "relative_potency" if len(results) > 1 else "geometry_only",
-        "num_samples": args.num_samples,
-        "seed": args.seed,
-        "results": [asdict(result) for result in results],
-    }
-    print(json.dumps(report, indent=2, allow_nan=False))
+    parser.add_argument("mode", choices=("predict", "analysis"))
+    if not argv:
+        parser.print_help()
+        return
+    mode = parser.parse_args(argv[:1]).mode
+    return _run(mode, argv[1:])
 
 
 if __name__ == "__main__":

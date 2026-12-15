@@ -73,20 +73,37 @@ def test_catalogue(capsys):
         == set(dde.TASKS)
         == expected
     )
-    main(["run", "--list"])
+    main(["analysis", "--list"])
     assert {line.split()[0] for line in capsys.readouterr().out.splitlines()} == set(
         dde.analysis.TASKS
     )
-    assert dde.analysis.landscape is dde.landscape
-    assert dde.analysis.pose_recovery is dde.pose_recovery
-    assert dde.analysis.go_effects is dde.go_effects
+    assert set(dde.__all__) == {
+        "DDE",
+        "TASKS",
+        "sample",
+        "Ensemble",
+        "analysis",
+        "parallel_sampler",
+        "predict",
+    }
+    assert not hasattr(dde, "run")
+    assert not hasattr(dde, "predict_affinity")
+    assert not hasattr(dde, "pose_recovery")
     with pytest.raises(ValueError, match="Unknown prediction"):
         dde.predict("go_effects")
     with pytest.raises(ValueError, match="Unknown prediction"):
         dde.predict("_draw", seq="GGG")
 
 
-def test_load_once_and_legacy(model, monkeypatch):
+@pytest.mark.parametrize("argv", [["run", "--list"], ["--seq", "G", "--ligand", "CO"]])
+def test_cli_requires_explicit_mode(argv, model):
+    with pytest.raises(SystemExit) as exc:
+        main(argv)
+    assert exc.value.code == 2
+    assert not model.calls
+
+
+def test_load_once_and_predict(model, monkeypatch):
     monkeypatch.setenv("OCDDE_CHECKPOINT", "example.pt")
     loader = Mock(return_value=model)
     monkeypatch.setattr(sys.modules["opencomplex2"], "load_model", loader)
@@ -98,7 +115,7 @@ def test_load_once_and_legacy(model, monkeypatch):
     assert result["mode"] == "relative_potency"
     assert (
         result["results"]
-        == dde.run("affinity", sequence="GAG", ligands=["CCO", "CCCO"], model=model, num_samples=6)[
+        == dde.predict("affinity", seq="GAG", ligands=["CCO", "CCCO"], model=model, num_samples=6)[
             "results"
         ]
     )
@@ -317,7 +334,7 @@ def test_docking_preserves_chemistry_and_coordinates(model, smiles):
 
 
 def test_pockets_automatic(model):
-    result = dde.run("pockets", seq="GAG", model=model, num_samples=6)
+    result = dde.predict("pockets", seq="GAG", model=model, num_samples=6)
     assert model.ligands == [None, *dde.pockets.PROBES]
     assert result["method"] == "mean_probe_contact"
     assert result["response"].shape == (3, 4, 2)
@@ -413,20 +430,20 @@ def test_reversed_length_change_and_unequal_retention(model, monkeypatch):
     assert first["delta_rg"] == pytest.approx(-second["delta_rg"])
 
 
-def test_analysis_ignores_checkpoint_and_compatibility(monkeypatch, capsys):
+def test_analysis_ignores_checkpoint(monkeypatch, capsys):
     monkeypatch.setenv("OCDDE_CHECKPOINT", "missing.pt")
-    for name in ("opencomplex", "opencomplex2"):
-        monkeypatch.setitem(sys.modules, name, None)
-    for command in ("run", "analysis"):
-        monkeypatch.setattr(sys, "stdin", io.StringIO('{"rmsd":[[0.4,2.5]]}'))
-        main([command, "poses", "-"])
-        assert json.loads(capsys.readouterr().out)["distinct_matches"] == 1
+    monkeypatch.setitem(sys.modules, "opencomplex2", None)
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"rmsd":[[0.4,2.5]]}'))
+    main(["analysis", "poses", "-"])
+    assert json.loads(capsys.readouterr().out)["distinct_matches"] == 1
 
 
-def test_prediction_missing_checkpoint(monkeypatch):
+def test_prediction_missing_checkpoint(monkeypatch, sampler_api):
     monkeypatch.delenv("OCDDE_CHECKPOINT", raising=False)
-    with pytest.raises(ValueError, match="OCDDE_CHECKPOINT"):
-        dde.predict("flexibility", seq="GAG")
+    sampler_api.load_model = Mock(side_effect=FileNotFoundError("missing weights"))
+    with pytest.raises(FileNotFoundError, match="missing weights"):
+        dde.predict("flexibility", seq="GAG", device="cpu")
+    sampler_api.load_model.assert_called_once_with(None, device="cpu", compile=False)
 
 
 @pytest.mark.parametrize("device", ["flagos", "flagos:0", "cpu"])
@@ -445,6 +462,8 @@ def test_default_device(model, monkeypatch, capsys):
     main(["predict", "flexibility", "--seq", "GAG", "--num-samples", "2"])
     loader.assert_called_once_with("example.pt", device="flagos", compile=False)
     assert json.loads(capsys.readouterr().out)["site"] == "CA"
+    dde.predict("flexibility", seq="GAG", num_samples=2)
+    loader.assert_called_with("example.pt", device="flagos", compile=False)
 
 
 def test_device_diagnostics_do_not_break_json(model, monkeypatch, capsys):
@@ -458,3 +477,72 @@ def test_device_diagnostics_do_not_break_json(model, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert json.loads(captured.out)["site"] == "CA"
     assert "driver diagnostic" in captured.err
+
+
+def test_flagos_rejects_unsupported_options_before_loading(sampler_api):
+    sampler_api.load_model = Mock()
+    with pytest.raises(ValueError, match="compile"):
+        dde.DDE(device="flagos:0", compile=True)
+    with pytest.raises(ValueError, match="online_qkv"):
+        dde.DDE(online_qkv=True, chunk_size=8)
+    sampler_api.load_model.assert_not_called()
+
+
+def prediction_requests():
+    seq = "GAGGAG"
+    other = "GGGAGG"
+    one = dict(seq=seq, ligand="CCO")
+    series = dict(seq=seq, ligands=["CO", "CCO"])
+    targets = dict(sequences=[seq, other], ligand="CCO")
+    return {
+        "affinity": series,
+        "stability": dict(seq=seq, variants=["A2G"]),
+        "binding_response": dict(**one, variants=["A2G"], pairs=[[1, 4], [2, 5], [3, 6]]),
+        "target_screening": targets,
+        "contact_screening": targets,
+        "hit_screening": series,
+        "binding_modes": one,
+        "pose_validation": one,
+        "interaction_fingerprint": one,
+        "ligand_response": one,
+        "ligand_comparison": series,
+        "cryptic_pockets": dict(seq=seq),
+        "protein_ensemble": dict(seq=seq),
+        "rna_ensemble": dict(seq="ACGU"),
+        "docking": one,
+        "pockets": dict(seq=seq),
+        "dimensions": dict(seq=seq),
+        "conformational_response": dict(seq_a=seq, seq_b=other),
+        "flexibility": dict(seq="ACGU", polymer="rna"),
+        "kinase_conformation": dict(seq=seq),
+    }
+
+
+@pytest.mark.parametrize("task, inputs", prediction_requests().items())
+def test_prediction_json(task, inputs, model, monkeypatch, capsys, kincore):
+    assert set(prediction_requests()) == set(dde.TASKS)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(inputs)))
+    main(["predict", task, "-", "--ckpt", "test.pt", "--num-samples", "4", "--include-metadata"])
+    result = json.loads(capsys.readouterr().out)
+    info = result.pop("run_metadata")
+    assert result and info["task"] == task
+    assert len(info["requests"]) == len(model.calls) > 0
+    expected = {
+        "affinity": [("ligand", 0), ("ligand", 1)],
+        "stability": [("reference", 0), ("variant", 0)],
+        "binding_response": [("reference", 0), ("variant", 0)],
+        "target_screening": [(role, i) for role in ("inhibitor", "atp", "adp") for i in range(2)],
+        "contact_screening": [("target", 0), ("target", 1)],
+        "hit_screening": [("ligand", 0), ("ligand", 1)],
+        "ligand_comparison": [("ligand", 1), ("ligand", 0)],
+        "ligand_response": [("holo", 0), ("apo", 0)],
+        "pockets": [("apo", 0), *(("probe", i) for i in range(4))],
+        "conformational_response": [("seq_a", 0), ("seq_b", 1)],
+    }
+    default = "holo" if "ligand" in inputs else "sequence"
+    assert [(r["condition"], r["input_index"]) for r in info["requests"]] == expected.get(
+        task, [(default, 0)]
+    )
+    assert [r["requested_seed"] for r in info["requests"]] == [c[2] for c in model.calls]
+    if task == "binding_response":
+        assert model.calls[0][-1].self_cond_iters == 2

@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from inspect import signature
 
+from ._validation import validate_seed
 from .affinity import score_affinity
 from .dimensions import dimensions, go_effects, idr_shift, pair_distribution, pair_shift, radii
 from .fidelity import ensemble_fidelity, pocket_fidelity
@@ -26,9 +27,8 @@ from .recovery import (
     sampling_curve,
     structure_recovery,
 )
-from .sampling import validate_seed
 from .screening import contact_consistency
-from .stability import stability
+from .stability import stability_from_ensembles
 from .structure import aligned_rmsf, ensemble_shift, invariant_core, rna_rmsf, shift_panel
 from .validity import pose_validity
 
@@ -74,7 +74,7 @@ __all__ = [
     "sampling_curve",
     "score_affinity",
     "shift_panel",
-    "stability",
+    "stability_from_ensembles",
     "stability_shift",
     "structure_recovery",
 ]

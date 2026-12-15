@@ -1,83 +1,27 @@
-"""Sequence-driven predictions and model-free ensemble analysis."""
+"""Task harness for the OpenComplex2 foundation model and offline ensemble analysis."""
+
+from importlib import import_module
 
 from . import analysis
-from .affinity import Prediction, predict_affinity
+from ._ensemble import Ensemble
 
-# Compatibility for callers that imported analysis functions at package level.
-from .analysis import (
-    cavity_graph,
-    cleft_distances,
-    cleft_shift,
-    dimensions,
-    ensemble_shift,
-    fit_pocket,
-    go_effects,
-    idr_shift,
-    invariant_core,
-    kinase_states,
-    kincore_records,
-    landscape,
-    pair_distribution,
-    pair_shift,
-    pocket_features,
-    pocket_scores,
-    pose_recovery,
-    pose_rmsd,
-    probe_response,
-    project,
-    radii,
-    relative_shift,
-    representatives,
-    reverse_screen,
-    rna_rmsf,
-    score_affinity,
-    shift_panel,
-    stability,
-    stability_shift,
-)
-from .api import run
-from .parallel import parallel_sampler
-from .prediction import DDE, TASKS, predict
-from .sampling import Ensemble, sample
+__all__ = ["DDE", "TASKS", "Ensemble", "analysis", "parallel_sampler", "predict", "sample"]
 
-__all__ = [
-    "DDE",
-    "TASKS",
-    "analysis",
-    "predict",
-    "parallel_sampler",
-    "Ensemble",
-    "Prediction",
-    "cavity_graph",
-    "cleft_distances",
-    "cleft_shift",
-    "dimensions",
-    "ensemble_shift",
-    "fit_pocket",
-    "go_effects",
-    "idr_shift",
-    "invariant_core",
-    "kinase_states",
-    "kincore_records",
-    "landscape",
-    "pair_distribution",
-    "pair_shift",
-    "pocket_features",
-    "pocket_scores",
-    "pose_recovery",
-    "pose_rmsd",
-    "predict_affinity",
-    "probe_response",
-    "project",
-    "radii",
-    "relative_shift",
-    "representatives",
-    "reverse_screen",
-    "rna_rmsf",
-    "run",
-    "sample",
-    "score_affinity",
-    "shift_panel",
-    "stability",
-    "stability_shift",
-]
+
+def __getattr__(name):
+    """Keep offline analysis independent of the sampler and prediction stack."""
+    if name in {"DDE", "TASKS", "predict"}:
+        return getattr(import_module(".prediction", __name__), name)
+    if name == "parallel_sampler":
+        from .parallel import parallel_sampler
+
+        return parallel_sampler
+    if name == "sample":
+        from .sampling import sample
+
+        return sample
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__():
+    return sorted(set(globals()).union(__all__))

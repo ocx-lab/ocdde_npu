@@ -12,9 +12,9 @@ import numpy as np
 
 from ._complex import pdb
 from ._responses import probe_scores
+from ._validation import finite, stream_seed
 from .gfep import descending_ranks
 from .pockets import PROBES, cavity_graph, mapper_features, pocket_scores
-from .sampling import finite, stream_seed
 
 
 def score_head(head, seq, parsed, n, seed):

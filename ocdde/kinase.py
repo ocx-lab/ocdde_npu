@@ -6,8 +6,8 @@ from collections.abc import Mapping
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
+from ._validation import finite, positive
 from .gfep import descending_ranks, occupancy, relative_shift
-from .sampling import finite, positive
 
 STATES = (
     "DFGin-BLAminus",

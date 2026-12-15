@@ -3,8 +3,8 @@
 import numpy as np
 from scipy.stats import wasserstein_distance
 
+from ._validation import coordinates, finite, positions
 from .ligands import _Moments, gaussian_rms_w2
-from .sampling import coordinates, finite, positions
 from .structure import align
 
 

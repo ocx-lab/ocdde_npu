@@ -1,31 +1,50 @@
 """Structure export and selection of complete receptor-ligand samples."""
 
+from copy import deepcopy
 from tempfile import TemporaryFile
 
 import numpy as np
 from rdkit import Chem
 
-from ._geometry import _parse_ligand
+from ._ensemble import _sites
+from ._geometry import _ligand_rows, _parse_ligand
 from .poses import _sampled_poses
-from .sampling import _sites
-from .structure import align
-from .validity import _SampleChecks
+from .structure import _alignment_record, _fit_frame
+from .validity import _matches_stereo, _SampleChecks, _stereo
 
 
 def _placed_ligand(atoms, xyz, smiles):
     """Attach the selected chain B coordinates to the input molecular graph."""
     molecule = Chem.MolFromSmiles(smiles)
-    rows = [i for i, atom in enumerate(atoms) if atom.chain_id == "B"]
-    if [atoms[i].element.upper() for i in rows] != [
-        a.GetSymbol().upper() for a in molecule.GetAtoms()
-    ]:
-        raise ValueError("Sampler ligand atom order does not match SMILES")
+    rows = _ligand_rows(atoms, tuple(a.GetSymbol().upper() for a in molecule.GetAtoms()))
     pose = Chem.Conformer(len(rows))
     pose.Set3D(True)
     for i, row in enumerate(rows):
         pose.SetAtomPosition(i, xyz[row].tolist())
     molecule.AddConformer(pose)
     return molecule
+
+
+def _ligand_sdf(molecule, smiles):
+    """Report what a reader will perceive from the rounded 3D record."""
+    expected = _stereo(molecule)
+    block = Chem.MolToMolBlock(molecule)
+    match, status = None, "unspecified"
+    if any(expected):
+        exported = Chem.MolFromMolBlock(block)
+        if exported is None:
+            raise ValueError("Cannot read back the exported ligand structure")
+        match = _matches_stereo(expected, exported)
+        status = "match" if match else "mismatch"
+        if not match:
+            # Flag the record even in viewers that only display the title.
+            block = "OCDDE stereochemistry mismatch\n" + block.partition("\n")[2]
+    return (
+        block
+        + f">  <OCDDE_INPUT_SMILES>\n{smiles}\n\n"
+        + f">  <OCDDE_STEREOCHEMISTRY>\n{status}\n\n$$$$\n",
+        match,
+    )
 
 
 def _connectivity(molecule, serials, lines):
@@ -89,27 +108,34 @@ class _ComplexStore:
         self.length = length
         self.ligand = ligand
         self.offsets = []
+        self.metadata = []
         self.checks = None
 
     def record(self, frames):
-        for atoms, xyz, spread in frames:
+        for frame in frames:
+            atoms, xyz, _ = frame
             if not self.offsets:
                 self.atoms = atoms
                 self.sites = _sites(atoms, "CA", self.length)
                 self.reference = xyz[self.sites]
             self.offsets.append(self.spool.tell())
+            self.metadata.append(getattr(frame, "metadata", {}))
             np.save(self.spool, xyz, allow_pickle=False)
-            yield atoms, xyz, spread
+            yield frame
 
     def export(self, index, *, validate=False):
         self.spool.seek(self.offsets[index])
         xyz = np.load(self.spool, allow_pickle=False)
-        fitted = align(xyz[None, self.sites], self.reference, mobile=xyz[None])[0]
+        fitted, transform = _fit_frame(xyz, self.sites, self.reference)
         molecule = _placed_ligand(self.atoms, fitted, self.ligand)
+        sdf, stereo_match = _ligand_sdf(molecule, self.ligand)
         result = dict(
+            **deepcopy(self.metadata[index]),
             index=int(index),
+            alignment=_alignment_record(transform),
             pdb=pdb(self.atoms, fitted, ligand=molecule),
-            ligand_sdf=Chem.MolToMolBlock(molecule) + "$$$$\n",
+            ligand_sdf=sdf,
+            stereochemistry_match=stereo_match,
         )
         if validate:
             if self.checks is None:

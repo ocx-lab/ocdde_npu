@@ -118,7 +118,7 @@ def test_pose_occupancy_unifies_reference_symmetry_before_averaging():
 
 def test_fidelity_preserves_float32_and_validates_late_blocks(monkeypatch):
     from ocdde import fidelity
-    from ocdde.sampling import coordinates
+    from ocdde._validation import coordinates
 
     x = np.random.default_rng(42).normal(size=(80, 300, 3)).astype(np.float32)
     y = x[::-1]

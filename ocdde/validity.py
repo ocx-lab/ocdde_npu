@@ -7,11 +7,12 @@ from rdkit import Chem
 from rdkit.Chem import rdDistGeom
 from scipy.spatial.distance import cdist, pdist
 
-from ._geometry import _RADII, _atom_rows, _parse_ligand
-from .sampling import coordinates
+from ._geometry import _RADII, _atom_rows, _parse_ligand, _without_atom_maps
+from ._validation import coordinates
 
 
 def _stereo(mol):
+    mol = _without_atom_maps(mol)
     atoms = {
         a.GetIdx(): a.GetChiralTag()
         for a in mol.GetAtoms()
@@ -21,12 +22,32 @@ def _stereo(mol):
             Chem.ChiralType.CHI_TETRAHEDRAL_CCW,
         )
     }
-    bonds = {
-        b.GetIdx(): b.GetStereo()
+    # Cis/trans flags refer to particular neighbours, which need not have
+    # equal priorities. Compare E/Z by CIP priority in both RDKit modes.
+    specified = [
+        b.GetIdx()
         for b in mol.GetBonds()
-        if b.GetStereo() in (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOZ)
-    }
+        if b.GetBondType() == Chem.BondType.DOUBLE
+        and b.GetStereo() not in (Chem.BondStereo.STEREONONE, Chem.BondStereo.STEREOANY)
+    ]
+    bonds = {}
+    if specified:
+        # Labelling can rewrite bond stereo tags. Leave the input graph intact.
+        labelled = Chem.Mol(mol)
+        Chem.AssignCIPLabels(labelled, atomsToLabel=[], bondsToLabel=specified)
+        for idx in specified:
+            bond = labelled.GetBondWithIdx(idx)
+            bonds[idx] = bond.GetProp("_CIPCode") if bond.HasProp("_CIPCode") else None
     return atoms, bonds
+
+
+def _matches_stereo(expected, mol):
+    """Only stereocentres specified by the input constrain the pose."""
+    atoms, bonds = expected
+    observed_atoms, observed_bonds = _stereo(mol)
+    return atoms.items() <= observed_atoms.items() and all(
+        label in ("E", "Z") and observed_bonds.get(idx) == label for idx, label in bonds.items()
+    )
 
 
 def _planar(xyz):
@@ -77,10 +98,7 @@ class _Checks:
             conf.SetAtomPosition(i, point.tolist())
         mol.AddConformer(conf)
         Chem.AssignStereochemistryFrom3D(mol)
-        return all(
-            expected.items() <= found.items()
-            for expected, found in zip(self.stereo, _stereo(mol), strict=True)
-        )
+        return _matches_stereo(self.stereo, mol)
 
     def evaluate(self, xyz, protein_xyz):
         """Return checks and contacting protein heavy-atom rows for one frame."""

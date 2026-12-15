@@ -7,6 +7,7 @@ from difflib import SequenceMatcher
 import numpy as np
 from scipy.spatial import cKDTree
 
+from ._ensemble import Ensemble
 from .gfep import stability_shift
 
 _RING = (("CD1", "CD2"), ("CE1", "CE2"))
@@ -163,6 +164,10 @@ def _compare_contacts(native, variant):
     return stability_shift(native.fractions, other)
 
 
-def stability(reference, variant):
-    """Compare a supplied variant with a reference. Missing contacts retain WT weight."""
+def stability_from_ensembles(reference: Ensemble, variant: Ensemble):
+    """Derive native-contact fractions from two protein ensembles and score their shift.
+
+    The reference defines contact weights. Missing contacts retain their weight
+    in the denominator. For precomputed fractions, use analysis.stability_shift.
+    """
     return _compare_contacts(_native_contacts(reference), variant)

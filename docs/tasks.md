@@ -1,4 +1,4 @@
-# Analysis and compatibility reference
+# Offline analysis reference
 
 For predictions starting with sequences, see the
 [prediction reference](predictions.md). Use `ocdde.analysis` for the
@@ -6,38 +6,27 @@ precomputed inputs below. You can call `analysis.run(task, **fields)`,
 use `ocdde analysis TASK request.json` or pipe an object to
 `ocdde analysis TASK -`. These routes never run a sampler.
 
-The original `ocdde.run(task, **fields)` and `ocdde run TASK request.json`
-interfaces also accept the legacy `sequence` schemas in this document.
-The per-task sampling settings below apply to those compatibility calls.
-Both CLIs return JSON. Python returns dictionaries with NumPy arrays.
+The CLI returns JSON. Python returns dictionaries that may contain NumPy
+arrays. Use `ocdde analysis --list` to see all available analyses.
 
 For contact consistency, pose checks, reference recovery, sampling
 curves and ensemble fidelity, see [additional offline analyses](#additional-offline-analyses).
 
 ## Conventions
 
-- With `sequence`, pass `--checkpoint PATH` on the command line. In Python,
-  pass exactly one of `checkpoint` or a loaded `model`. Use a single protein
-  with standard one-letter residues, or A, C, G and U for RNA. Each `ligand`
-  is a SMILES string. Positions in sequences start at one.
-- Without `sequence`, omit model and sample-count options. Supply the
-  precomputed fields below. You control the quality filtering and alignment
-  of these inputs. No sampler import or network connection is needed.
+- Provide the precomputed fields below. You control quality filtering and
+  alignment. Positions in sequences start at one.
+- Direct analysis functions, `analysis.run` and the CLI all default to seed 42.
+  Override it with `seed` in Python or `--seed` on the command line.
 - Coordinates have shape `[frames, sites, 3]` in Å. Site order must be stable
   across frames. Use matching residue or atom orders for comparisons.
   `regimes` gives one spread label per frame. If omitted for a coordinate
   trace, each frame has equal weight.
-- Defaults are `--seed 42`, `--device flagos` and `--num-samples 30` per
-  ensemble, except for affinity, which uses 1000 attempts per ligand.
-  The sampler cycles through the requested spreads. Each additional
-  ensemble gets the next seed, except in affinity, where the ligand
-  determines its stream. Keep variant order stable for repeated runs.
-- The geometry filter keeps frames with a valid bond fraction of at least
-  0.99 and a reconstruction loss of at most 0.0005. Each requested spread
-  must retain a frame. Small requests can fail this check. Inspect the
-  reported counts and increase the sample count if needed.
-- For access to generated coordinates in Python, use
-  `dde.sample(sequence, model=model, num_samples=n)`. Its `Ensemble` exposes
+
+## From samples to analysis
+
+- To generate coordinates in Python with a loaded OC2 model, use
+  `dde.sample(seq, model=model, num_samples=n)`. Its `Ensemble` exposes
   `xyz`, `atoms`, `regimes`, `sites("CA")` and `heavy(chain="A")`. The last
   method returns an atom record tuple and a coordinate array. The array
   may share memory with `xyz`. Copy it before editing. Chain A holds the
@@ -47,78 +36,80 @@ curves and ensemble fidelity, see [additional offline analyses](#additional-offl
   repeats sampling at that spread. The quality check requires a retained
   frame for each distinct spread after expanding presets.
 
+For example, compare two disordered chains while keeping only their Cα
+coordinates. The prediction step uses OC2. The same analysis works with
+saved `ca` arrays and `regimes` labels.
+
+```python
+import ocdde as dde
+
+engine = dde.DDE()
+settings = dict(model=engine.model, num_samples=30, spread="idp", quality="geometry", site="CA")
+parent = dde.sample("GAGGAG", seed=42, **settings)
+other = dde.sample("GGGGAG", seed=43, **settings)
+result = dde.analysis.run("idr_shift", parent=parent, variants={"A2G": other})
+```
+
+For heavy-atom profiles, sample each chain at low spread without `site`,
+then pass `pool.heavy()[1]` for each construct to `analysis.pair_shift`.
+For projected landscapes, pass `pool.sites()` to `analysis.project` and
+use `pool.regimes` when comparing projections.
+
 ## Ligand analyses
 
 ### affinity
 
-Supply `sequence` and `ligands`, a SMILES string or list. The
-[affinity guide](../README.md#affinity-scoring) describes the scoring
-rule and the shorter CLI. The named task returns a `results` list in input
+The [affinity guide](../README.md#affinity-scoring) describes the scoring
+rule. The named task returns a `results` list in input
 order. One ligand gives contact and clearance summaries. Two or more
 distinct parents give a relative score and rank. Ranking compares scores
 rounded to 12 decimal places. Ties share the best rank in the group.
 Reported scores retain full precision.
 
-For precomputed inputs, supply `ligands`, `contacts` of shape
+Supply `ligands`, `contacts` of shape
 `[ligands, frames, residues]`, and `matched` and `clearance` of shape
 `[ligands, frames]`. Use the same receptor and equal frame counts.
 `contacts` holds the maximum contact per residue. A surface gap g in Å gives
 a contact of exp(−4 max(g, 0)²). `matched` averages the strongest eligible
 contact over ligand heavy atoms, requiring complementary polar partners for
 polar atoms. `clearance` is the minimum distance divided by the corresponding
-sum of radii. See `ocdde.score_affinity` for the Python interface.
+sum of radii. See `analysis.score_affinity` for the Python interface.
 
 ### poses
 
-Supply `sequence` and `ligand`. The default `mode="multipocket"` combines
-static and low spreads. Use `mode="altloc"` for static alone. After geometry
-filtering, fit receptor Cα atoms to the first retained frame. The result
-contains zero-based `indices` into the retained pool and aligned heavy-atom
-`ligand_xyz` for the largest connected fragment. If the pool exceeds
-`count` (default 1000), k-means selects
-the closest member of each cluster to its centre.
-
-`analysis.representatives` reads the SMILES stored by `dde.sample`.
-For an ensemble constructed without this metadata, pass `ligand=smiles`
-to identify the parent. Without a molecular graph, all chain B heavy
-atoms participate.
-
-Optional `references` have shape `[reference poses, ligand atoms, 3]` in
-that same receptor frame. Supply `permutations` as rows of allowed zero-based
-atom orders, including the identity if allowed. The default is identity only.
-For salts, use parent atoms in SMILES order. The compatibility command
-also accepts full-formulation references and permutations that keep
-the parent fragment intact. It strips the other fragments before scoring.
-The fit uses the full receptor. For pocket-specific fits or other atom
-correspondences, supply a precomputed `rmsd` matrix with one row per
-reference and one column per candidate.
-
+Supply `rmsd` with one row per reference and one column per candidate.
 A hit requires RMSD strictly below `cutoff` (default 2 Å). `complete` allows
 a candidate to match several references. `distinct_complete` requires a
-separate candidate for each. With sampled poses these fields appear under
-`recovery`. With a supplied matrix they appear at the top level.
+separate candidate for each.
+
+In Python, `analysis.representatives(pool, count=1000)` fits receptor
+Cα atoms to the first retained frame. The result contains zero-based
+`indices` into the pool and aligned `ligand_xyz` coordinates. Above `count`
+frames, k-means selects the member nearest each cluster centre.
+With ligand SMILES from `dde.sample` or an explicit `ligand=smiles`, the
+largest connected fragment defines the parent. Without a molecular graph,
+all chain B heavy atoms participate.
+
+Use `analysis.pose_rmsd(candidates, references, permutations=orders)` to
+build the matrix. Each coordinate array has shape `[poses, atoms, 3]` in
+the same receptor frame. For salts, use parent atoms in SMILES order.
+Each row of `orders` specifies an allowed zero-based permutation. Include
+the identity if allowed. Omitting `permutations` uses only the identity.
 
 ### pockets
 
-Supply `sequence` to measure a receptor alone and with each of four probes.
-The static spread and a valid bond fraction strictly above 0.99 apply to
-all five ensembles. Optional `probe_samples` specifies four attempt counts
-in the order of `ocdde.pockets.PROBES`. The apo count uses `num_samples`.
-At least two apo frames must pass filtering to estimate the variance
-of geminal distances. If fewer survive, the calculation stops before
-sampling any probes. Each probe then runs separately against the same
-retained apo ensemble.
+In Python, `analysis.probe_response(apo, holos)` takes an apo ensemble
+with at least two frames and four holo ensembles in `ocdde.pockets.PROBES`
+order. It returns `response` with shape `[residues, 4, 2]` for bond and
+geminal distance changes and one `packing` value per residue.
 
-The result gives `response` of shape `[residues, 4, 2]` for bond and geminal
-distance changes and `packing` of length L for L residues. To obtain the
-17-column feature matrix, supply one of the following.
+Use a symmetric nonnegative cavity matrix `graph` with a zero diagonal.
+To build it, call `analysis.cavity_graph(apo, centers)` with one list of
+cavities per apo frame, in matching coordinates and order. Each cavity
+contains its fpocket alpha sphere centres as XYZ triplets. Use an empty
+list for a frame with no cavities.
 
-- `graph` is a symmetric nonnegative L × L cavity matrix with a zero diagonal.
-- `centers` contains one list per retained apo frame in the same coordinates
-  and order. Each cavity in a list holds its fpocket alpha sphere centres as
-  XYZ triplets. Use an empty list for a frame with no cavities.
-
-For precomputed analysis, supply `response` and `graph` for the 16 Mapper
+Supply `response` and `graph` to the named task for the 16 Mapper
 features. Including `packing` appends a normalized packing column for the
 original 17 features. A `classifier` with the matching number of
 `coefficients` and a scalar `intercept` adds
@@ -130,9 +121,7 @@ receptors separate. The package includes no trained coefficients.
 
 ### dimensions
 
-Supply `sequence` for a disordered chain. The sampler uses the three IDP
-spreads with geometry filtering. Alternatively supply `ca` and optional
-`regimes`. Each spread has equal mass, distributed uniformly among its
+Supply `ca` and optional `regimes`. Each spread has equal mass, distributed uniformly among its
 retained frames. The output includes the retained frame count, arithmetic
 mean `mean_rg`, root mean square `rms_rg` and sampling standard error
 `se_rg` of the mean based on the total mixture variance. All radii use
@@ -140,23 +129,21 @@ equal Cα weights. With one frame the standard error is null.
 
 ### idr_shift
 
-Supply `sequence` and `variants`, an object mapping names to full sequences.
-Use one parent per request. For precomputed input, supply a `parent` record
-with `ca` and optional `regimes`, and a `variants` mapping with one such
+Supply a `parent` record with `ca` and optional `regimes`, and a `variants` mapping with one such
 record per variant. Python also accepts `Ensemble` values.
 
 The same mixture as in `dimensions` gives variant minus parent `delta_rg`.
 The 95% conformational interval uses `repeats` bootstrap replicates (default
 2000). Each replicate draws the total retained count with replacement using
-the mixture weights. All variants share the same parent draw. The `delta_pr`
-curve contains the first 110 bins after normalizing each Cα pair distribution
-over 220 bins.
+the mixture weights. All variants share the same parent draw. Each variant's
+draws depend on the seed and its name in the mapping. Keep names fixed to
+reproduce intervals when reordering, adding or removing variants.
+The `delta_pr` curve contains the first 110 bins after normalizing each
+Cα pair distribution over 220 bins.
 
 ### saxs_shift
 
-Supply `sequence` and a second full sequence as `variant`. Both use low
-spread and geometry filtering. For precomputed input, supply heavy-atom
-coordinates as `reference` and `variant`, with optional `reference_weights`
+Supply heavy-atom coordinates as `reference` and `variant`, with optional `reference_weights`
 and `variant_weights`. The two constructs can have different atom counts.
 
 Use `bins` (default 100) one-Å bins and collect overflow in the last bin.
@@ -166,8 +153,7 @@ This geometric calculation does not simulate a scattering intensity curve.
 
 ### rna_rmsf
 
-Supply an RNA `sequence` for medium-high spread or a C1′ trajectory as
-`xyz`. Use at least two frames and three sites. Optional `reference` is
+Supply a C1′ trajectory as `xyz`. Use at least two frames and three sites. Optional `reference` is
 a single `[sites, 3]` array, defaulting to the first frame. Fit on all
 sites, use a one-based `core` list, or choose `core="auto"` for iterative
 trimming based on covariance ellipsoid volumes. The output gives the
@@ -175,13 +161,15 @@ selected sites, per-nucleotide `rmsf`, its mean and median core RMSD.
 
 ### ensemble_shift
 
-Supply `sequence` and a mapping `variants` from names to full sequences,
-each differing at exactly one position. The sampler uses low spread.
-Optional `reference_samples` sets the parent count. The output reports
-minimum-cost one-to-one Cα RMSD assignment costs (`emd`), values centred
-on the supplied panel mean and their means by position.
+For a panel, `analysis.shift_panel(reference, variants)` accepts a reference
+`Ensemble` and a mapping from names to ensembles. Each sequence must
+differ from the reference at exactly one position. It reports one-to-one
+Cα RMSD assignment costs (`emd`), deviations from the panel mean and
+the mean deviation by position. With `draws`, the seed and each variant
+sequence determine its resampling stream. Renaming or reordering variants
+preserves the results. Adding variants can change the panel mean.
 
-For one precomputed comparison, supply `reference` and `variant` Cα arrays
+For one comparison, supply `reference` and `variant` Cα arrays
 to obtain `emd`. Use equal frame counts or specify `draws` to sample the
 reference without replacement and the variant with replacement. The
 assignment matrix grows quadratically with the number of matched frames.
@@ -189,21 +177,15 @@ assignment matrix grows quadratically with the number of matched frames.
 ### landscape
 
 Supply `reference` and `samples` as two-column projections on the same
-axes. Alternatively supply the reference projection plus `sequence`,
-`center` (one value per feature) and `components` (two columns per
-feature). The transform must match the chosen features in upper-triangle
-row order.
+axes. To prepare them, call `analysis.project(ca, center, components, kind=...)`.
+Use one centre value and two component coefficients per feature in
+upper-triangle row order.
 
-- `kind="distances"` uses all Cα pairs in nm and low-medium, medium-high
-  and very-high spreads.
+- `kind="distances"` uses all Cα pairs in nm.
 - `kind="contacts"` removes two residues at each end, keeps pairs separated
-  by more than two positions and uses exp(−distance in nm / 0.8). Spreads
-  are low, low-medium and medium.
+  by more than two positions and uses exp(−distance in nm / 0.8).
 
-Each of the three sampled spreads contributes one third of the resampling
-probability. That mass is shared equally by the frames of the spread, even
-when the sample count is uneven. For precomputed projections, pass
-`regimes` with one label per row of `samples` for the same equal weighting
+Pass `regimes` with one label per row of `samples` for equal weighting
 across distinct spreads. Omit it to draw uniformly across rows. Reference
 rows always have equal probability.
 
@@ -226,14 +208,31 @@ three-bit states. These scores are dimensionless.
 
 ### stability
 
-Supply a parent `sequence` and a `variant`, with at least two reference
-frames. Both use low spread. Equal lengths use positional correspondence,
-including shared backbone atoms and Cβ at substitutions. Length changes
-use matching sequence blocks. Aligned residues contribute non-adjacent heavy
-atom contacts strictly below 4.5 Å, weighted by squared reference frequency.
-Missing contacts retain their weight in the denominator, with a length
-correction for insertions. For precomputed input, pass one-dimensional
-`reference` and `variant` native-contact fractions in [0, 1].
+Choose the Python function by the data you have.
+
+| Input | Python call |
+| --- | --- |
+| Two protein `Ensemble` objects with heavy-atom coordinates | `analysis.stability_from_ensembles(reference, variant)` |
+| Two 1D arrays of native-contact fractions in [0, 1] | `analysis.stability_shift(reference, variant)` |
+
+With ensembles, supply at least two reference frames with a contact between
+nonadjacent residues. The function computes the fractions from the coordinates
+using the [same contact rules as the prediction task](predictions.md#stabilityseq-variants).
+
+The named task and CLI take precomputed fractions. These calls give the
+same result.
+
+```python
+from ocdde import analysis
+
+fractions = dict(reference=[0.6, 0.9], variant=[0.5, 0.7])
+direct = analysis.stability_shift(**fractions)
+task = analysis.run("stability", **fractions)
+```
+
+```sh
+printf '%s\n' '{"reference":[0.6,0.9],"variant":[0.5,0.7]}' | ocdde analysis stability -
+```
 
 The reference defines the eight-bin partition. The result gives its
 `edges`, both mean fractions, all state shifts and their negative mean
@@ -241,9 +240,7 @@ as the relative stability `score`.
 
 ### cleft_shift
 
-Supply `sequence`, a same-length `variant`, one `ligand` and three `pairs`
-of distinct one-based residue positions, six sites in total. Both complexes
-use low spread. Alternatively supply `reference` and `variant` arrays with
+Supply `reference` and `variant` arrays with
 one row of three matched Cα distances per frame. Each bit indicates a
 distance strictly below its reference lower quartile. The result gives
 thresholds, occupancies, shifts and their negative mean as a relative

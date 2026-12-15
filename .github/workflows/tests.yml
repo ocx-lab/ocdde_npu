@@ -1,0 +1,56 @@
+name: Python checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - run: python -m pip install '.[test]'
+      - name: Test the installed offline package outside the checkout
+        run: |
+          cd "$RUNNER_TEMP"
+          python -m pytest -q --import-mode=importlib "$GITHUB_WORKSPACE/tests" \
+            --ignore="$GITHUB_WORKSPACE/tests/test_opencomplex2.py"
+
+  sampler:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.10"
+            torch: "2.6.0"
+          - python: "3.11"
+            torch: "2.10.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install torch==${{ matrix.torch }} --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install './OpenComplex2-FlagOS[ligands]'
+      - run: python -m pip install '.[test,sampler]'
+      - run: python -m pip check
+      - name: Exercise installed sampler and replay outside the checkout
+        env:
+          OCDDE_TEST_INSTALLED: "1"
+        run: |
+          cd "$RUNNER_TEMP"
+          python -m pytest -q --import-mode=importlib "$GITHUB_WORKSPACE/tests/test_opencomplex2.py" "$GITHUB_WORKSPACE/tests/test_parallel.py"

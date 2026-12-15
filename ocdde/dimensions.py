@@ -6,15 +6,8 @@ import numpy as np
 from scipy.integrate import trapezoid
 from scipy.spatial.distance import cdist, pdist
 
-from .sampling import (
-    Ensemble,
-    _heavy_rows,
-    coordinates,
-    finite,
-    mixture_weights,
-    positive,
-    variant_items,
-)
+from ._ensemble import Ensemble, mixture_weights
+from ._validation import coordinates, finite, positive, stream_seed, validate_seed, variant_items
 
 _TILE = 512
 
@@ -66,19 +59,6 @@ def _pair_counts(frame, bins):
     return counts
 
 
-def _sampled_distribution(frames, bins):
-    """Accumulate a single-spread heavy-atom profile as frames arrive."""
-    if positive(bins, "bins") < 2:
-        raise ValueError("At least two bins are required")
-    hist = np.zeros(bins)
-    rows = None
-    for atoms, xyz, _ in frames:
-        if rows is None:
-            rows = _heavy_rows(atoms, "A")
-        hist += _pair_counts(xyz[rows], bins)
-    return hist / trapezoid(hist)
-
-
 def pair_distribution(xyz, *, bins=100, weights=None):
     """Area-normalized P(r) on 1 Å bins. Overflow goes into the final bin."""
     x = coordinates(xyz)
@@ -93,10 +73,6 @@ def pair_distribution(xyz, *, bins=100, weights=None):
 def pair_shift(reference, variant, *, bins=100, reference_weights=None, variant_weights=None):
     a = pair_distribution(reference, bins=bins, weights=reference_weights)
     b = pair_distribution(variant, bins=bins, weights=variant_weights)
-    return _pair_shift(a, b)
-
-
-def _pair_shift(a, b):
     return dict(r=np.arange(len(a)) + 0.5, reference=a, variant=b, delta_pr=b - a)
 
 
@@ -118,19 +94,21 @@ def _trajectory(item):
     return ca, regimes, _weights(len(ca), mixture_weights(regimes))
 
 
-def idr_shift(parent, variants, *, repeats=2000, seed=0):
+def idr_shift(parent, variants, *, repeats=2000, seed=42):
     """Compare named variants with one shared parent, including a paired bootstrap."""
     positive(repeats, "repeats")
-    rng = np.random.default_rng(seed)
+    validate_seed(seed)
     ca, regimes, weights = _trajectory(parent)
     rg = radii(ca)
-    draws = _resample_mean(rg, weights, repeats, rng)
+    draws = _resample_mean(rg, weights, repeats, np.random.default_rng(seed))
     base = dimensions(ca, regimes=regimes)
     p = pair_distribution(ca, bins=220, weights=weights)
     results = {}
     for name, variant in variant_items(variants):
         x, regimes, weights = _trajectory(variant)
         summary = dimensions(x, regimes=regimes)
+        # Both coordinate records and Ensemble inputs carry the same panel key.
+        rng = np.random.default_rng(stream_seed(seed, name))
         delta = _resample_mean(radii(x), weights, repeats, rng) - draws
         q = pair_distribution(x, bins=220, weights=weights)
         results[name] = dict(

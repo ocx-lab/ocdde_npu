@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.spatial import Delaunay, QhullError, cKDTree
 
-from ._complex import pdb
 from .structure import align
 from .surface import _free_volume, protein_radii, residue_sasa
 
@@ -84,7 +83,7 @@ def _candidates(atoms, ca, n, read, rows, radii, limit):
     return candidates
 
 
-def _pockets(atoms, ca, n, read, count):
+def _pockets(atoms, ca, n, read, export, count):
     rows, radii = protein_radii(atoms)
     sites = _candidates(atoms, ca, n, read, rows, radii, max(12, count * 4))
     clearance = np.empty((len(sites), n))
@@ -119,8 +118,8 @@ def _pockets(atoms, ca, n, read, count):
                 volume=volumes.tolist(),
                 delta_volume=change,
                 sasa=[],
-                open=dict(index=hi, pdb=pdb(atoms, site.fit(read(hi)))),
-                closed=dict(index=lo, pdb=pdb(atoms, site.fit(read(lo)))),
+                open=export(hi, site),
+                closed=export(lo, site),
             )
         )
     if pockets:

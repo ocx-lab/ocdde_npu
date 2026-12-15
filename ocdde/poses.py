@@ -3,8 +3,9 @@
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from ._ensemble import _heavy_rows, _sites
 from ._geometry import _atom_rows, _parse_ligand
-from .sampling import _heavy_rows, _sites, coordinates, positive
+from ._validation import coordinates, positive
 from .structure import align
 
 

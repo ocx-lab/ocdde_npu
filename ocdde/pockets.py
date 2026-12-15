@@ -11,7 +11,7 @@ from scipy.spatial.distance import pdist, squareform
 from scipy.special import log_expit, logsumexp
 from scipy.stats import wasserstein_distance
 
-from .sampling import finite
+from ._validation import finite
 
 # The order of the probe channels is part of the feature definition.
 PROBES = ("[nH]1cnc2c1ncnc2", "C(C(F)(F)F)O", "C[C@@H](CC(C)(C)O)O", "[O-]S(=O)(=O)[O-]")

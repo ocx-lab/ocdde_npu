@@ -88,7 +88,9 @@ out.mkdir(parents=True)
     np.testing.assert_allclose(result["scores"], dde.analysis.pocket_scores(features, **weights))
     np.testing.assert_allclose(
         features[:, :8],
-        dde.pocket_features(result["response"], result["packing"], np.zeros((3, 3)))[:, :8],
+        dde.analysis.pocket_features(result["response"], result["packing"], np.zeros((3, 3)))[
+            :, :8
+        ],
     )
     assert np.any(features[:, 8:] > 0)
     tool.write_text("#!/bin/sh\nexit 0\n")
@@ -109,7 +111,11 @@ def test_mapper_filters_invalid_solver_and_reports_all_counts(model, monkeypatch
     monkeypatch.setattr("ocdde._heads.shutil.which", lambda _: sys.executable)
     monkeypatch.setattr("ocdde._heads._centers", lambda apo, exe: [[] for _ in apo.xyz])
     engine = dde.DDE(model=model, num_samples=8, mapper=dict(coefficients=[1] * 16, intercept=0))
-    out = engine.pockets("GAG", method="mapper")
+    out = engine.predict("pockets", seq="GAG", method="mapper", include_metadata=True)
+    assert [(r["condition"], r["input_index"]) for r in out["run_metadata"]["requests"]] == [
+        ("apo", 0),
+        *(("probe", i) for i in range(4)),
+    ]
     assert out["frame_counts"] == {
         key: dict(attempted=8, retained=2, dropped=6) for key in ("apo", *dde.pockets.PROBES)
     }

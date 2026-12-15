@@ -8,7 +8,7 @@ from scipy.spatial import cKDTree
 
 from ._complex import _ComplexStore
 from ._geometry import _parse_ligand
-from .sampling import normalize_sequence, positive, validate_seed
+from ._validation import normalize_sequence, positive, validate_seed
 from .structure import align
 from .validity import _SampleChecks, _summary
 
@@ -76,7 +76,7 @@ def _representative(rows, poses, passed):
     return eligible[np.argmin(np.linalg.norm(poses[eligible] - center, axis=1))]
 
 
-def binding_modes(draw, seq, ligand, *, count=5, seed=0):
+def binding_modes(draw, seq, ligand, *, count=5, seed=42):
     """Group contacting frames by site and pose. Export at most count observed poses."""
     positive(count, "count")
     validate_seed(seed)
