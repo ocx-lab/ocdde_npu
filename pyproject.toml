@@ -14,7 +14,7 @@ dependencies = ["numpy>=1.24", "scipy>=1.10", "rdkit>=2023.9"]
 [project.optional-dependencies]
 sampler = [
     "scikit-learn>=1.3",
-    "opencomplex2[ligands] @ git+https://github.com/ocx-lab/OpenComplex2.git@8a02bded6c9d77f49813acc5f86f8ea385a02ca0",
+    "opencomplex2[ligands]==2.5.0",
 ]
 analysis = ["scikit-learn>=1.3"]
 test = ["pytest>=8", "scikit-learn>=1.3"]
@@ -24,6 +24,9 @@ ocdde = "ocdde.__main__:main"
 
 [tool.setuptools]
 packages = ["ocdde"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100

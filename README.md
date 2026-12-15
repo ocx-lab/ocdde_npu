@@ -5,15 +5,47 @@ OCDDE uses OpenComplex locally to sample structures, applies the filters for
 each task and computes the requested readout. Use `ocdde.analysis` to work
 directly with existing coordinates, features or annotations.
 
-## Quick start
+## Ascend 910C with FlagOS
+
+Clone both repositories at the tested revisions.
+
+```bash
+git clone --recurse-submodules https://github.com/ocx-lab/ocdde_npu.git
+cd ocdde_npu
+# After updating an existing checkout, run git submodule update --init --recursive
+```
+
+On the compute node, prepare the AArch64 Python, CANN, Torch-FL and FlagCX
+environment described in the [FlagOS installation guide](OpenComplex2-FlagOS/docs/flagos.md).
+Use a clean environment with only one device plugin. Build the bundled
+AscendC kernels before installing the local sampler.
+
+```bash
+source /usr/local/Ascend/cann/set_env.sh
+source OpenComplex2-FlagOS/tools/ascend/activate.sh
+(cd OpenComplex2-FlagOS && python tools/ascend/build.py --soc Ascend910_9382 --jobs 8)
+python -m pip install './OpenComplex2-FlagOS[ligands]' '.[sampler]'
+export ASCEND_RT_VISIBLE_DEVICES=0
+export OCDDE_CHECKPOINT=/path/to/oc2_params.pt
+ocdde predict flexibility --seq GAGGAG --device flagos --num-samples 2
+```
+
+Repeat the two environment setup commands and exports in new shells.
+Choose an idle logical device. This example uses one process and one logical
+device (SP1). In Python use `dde.DDE(device="flagos", num_samples=2)`.
+The default remains CUDA. FlagOS uses the precompiled kernels with
+`torch.compile` disabled. Keep weights outside the checkout.
+
+## CPU and CUDA quick start
 
 Use Python 3.10 or newer. Install Git and PyTorch 2.10 or newer for your
 device, then run the following from the repository root. Set the path to
 your local weights once per session.
 
 ```sh
-python -m pip install '.[sampler]'
-export OCDDE_CHECKPOINT="$PWD/oc2_params.pt"
+git submodule update --init --recursive
+python -m pip install './OpenComplex2-FlagOS[ligands]' '.[sampler]'
+export OCDDE_CHECKPOINT=/path/to/oc2_params.pt
 ocdde --list
 ocdde predict affinity --seq GAG --ligand CCO --ligand CCCO --device cpu --num-samples 2
 ```
@@ -43,10 +75,9 @@ shift = engine.ligand_response("GAGGAG", "CCO")
 The first prediction loads the model. Subsequent calls on the same engine
 reuse it. You can also pass `DDE(checkpoint="...")` or `DDE(model=model)`.
 For a single call, use `dde.predict("dimensions", seq="GAGGAG", device="cpu")`.
-The sampler extra includes scikit-learn for clustering and installs the
-[tested OpenComplex2 dev revision](https://github.com/ocx-lab/OpenComplex2/tree/8a02bded6c9d77f49813acc5f86f8ea385a02ca0).
-The adapter uses `import opencomplex as ocsampler` and supports the
-`opencomplex2` name of that revision. The package ships code only.
+The sampler extra includes scikit-learn for clustering. Install the pinned
+submodule in the same command to select the FlagOS build of `opencomplex2`.
+The adapter prefers `opencomplex2` and supports the legacy `opencomplex` name.
 
 ## Predictions
 

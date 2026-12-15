@@ -47,7 +47,7 @@ def backend(monkeypatch):
     module = SimpleNamespace(
         Protein=str, Complex=tuple, Ligand=SimpleNamespace, load_model=Mock(return_value=model)
     )
-    monkeypatch.setitem(sys.modules, "opencomplex", module)
+    monkeypatch.setitem(sys.modules, "opencomplex2", module)
     return module, model
 
 

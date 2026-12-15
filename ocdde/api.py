@@ -21,7 +21,7 @@ from .landscape import _projector, landscape
 from .pockets import PROBES, cavity_graph, probe_response
 from .poses import _orders, _sampled_poses, pose_recovery, pose_rmsd
 from .prediction import TASKS, predict
-from .sampling import _frames, _sampler, coordinates, positive, sample, validate_seed
+from .sampling import _frames, _load_model, coordinates, positive, sample, validate_seed
 from .stability import _compare_contacts, _native_contacts
 from .structure import rna_rmsf, shift_panel
 
@@ -235,7 +235,7 @@ def run(task, *, checkpoint=None, model=None, num_samples=None, device="cuda", s
         inputs["seed"] = seed
     signature(handler).bind(None, **inputs)
     if model is None:
-        model = _sampler().load_model(checkpoint, device=device, compile=device != "cpu")
+        model = _load_model(checkpoint, device)
     index = 0
 
     def draw(sequence, *, num_samples=None, stream=False, **options):

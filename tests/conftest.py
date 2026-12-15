@@ -70,5 +70,5 @@ def model(monkeypatch):
         InferenceOptions=Record,
         load_model=lambda *args, **kwargs: instance,
     )
-    monkeypatch.setitem(sys.modules, "opencomplex", api)
+    monkeypatch.setitem(sys.modules, "opencomplex2", api)
     return instance

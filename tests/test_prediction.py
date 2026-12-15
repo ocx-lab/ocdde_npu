@@ -89,7 +89,7 @@ def test_catalogue(capsys):
 def test_load_once_and_legacy(model, monkeypatch):
     monkeypatch.setenv("OCDDE_CHECKPOINT", "example.pt")
     loader = Mock(return_value=model)
-    monkeypatch.setattr(sys.modules["opencomplex"], "load_model", loader)
+    monkeypatch.setattr(sys.modules["opencomplex2"], "load_model", loader)
     engine = dde.DDE(device="cpu", num_samples=6)
     with pytest.raises(ValueError):
         engine.affinity("GAG", ["CCO", "OCC"])
@@ -427,3 +427,24 @@ def test_prediction_missing_checkpoint(monkeypatch):
     monkeypatch.delenv("OCDDE_CHECKPOINT", raising=False)
     with pytest.raises(ValueError, match="OCDDE_CHECKPOINT"):
         dde.predict("flexibility", seq="GAG")
+
+
+@pytest.mark.parametrize("device,compiled", [("flagos", False), ("flagos:0", False), ("cuda:1", True)])
+def test_sampler_compile_policy(model, monkeypatch, device, compiled):
+    loader = Mock(return_value=model)
+    monkeypatch.setattr(sys.modules["opencomplex2"], "load_model", loader)
+    assert dde.DDE(checkpoint="example.pt", device=device).model is model
+    loader.assert_called_once_with("example.pt", device=device, compile=compiled)
+
+
+def test_device_diagnostics_do_not_break_json(model, monkeypatch, capsys):
+    def load_model(*args, **kwargs):
+        print("driver diagnostic")
+        return model
+
+    monkeypatch.setattr(sys.modules["opencomplex2"], "load_model", load_model)
+    monkeypatch.setenv("OCDDE_CHECKPOINT", "example.pt")
+    main(["predict", "flexibility", "--seq", "GAG", "--device", "flagos", "--num-samples", "2"])
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["site"] == "CA"
+    assert "driver diagnostic" in captured.err

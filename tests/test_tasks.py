@@ -284,7 +284,7 @@ def test_combined_spreads(model, monkeypatch, spread, labels):
 
 def test_spread_parser_and_duplicate_prefix(model, monkeypatch):
     monkeypatch.setattr(
-        sys.modules["opencomplex"],
+        sys.modules["opencomplex2"],
         "options",
         Record(parse_spread=lambda spec: (30, 30, 34)),
         raising=False,

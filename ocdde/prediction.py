@@ -18,7 +18,7 @@ from .kinase import reverse_screen
 from .modes import binding_modes, pose_validation
 from .sampling import (
     _frames,
-    _sampler,
+    _load_model,
     normalize_sequence,
     positive,
     sample,
@@ -68,9 +68,7 @@ class DDE:
             path = self.checkpoint or os.getenv("OCDDE_CHECKPOINT")
             if not path:
                 raise ValueError("Supply a model, checkpoint or OCDDE_CHECKPOINT")
-            self._model = _sampler().load_model(
-                path, device=self.device, compile=self.device != "cpu"
-            )
+            self._model = _load_model(path, self.device)
         return self._model
 
     def _draw(self, seq, *, stream=False, ligand=None, **options):

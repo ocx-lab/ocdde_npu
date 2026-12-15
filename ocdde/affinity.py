@@ -15,7 +15,15 @@ import numpy as np
 from ._geometry import _Ensemble, _measure, _parse_ligand
 from .gfep import CUBE as _SMOOTH
 from .gfep import descending_ranks
-from .sampling import _sampler, finite, normalize_sequence, positive, stream_seed, validate_seed
+from .sampling import (
+    _load_model,
+    _sampler,
+    finite,
+    normalize_sequence,
+    positive,
+    stream_seed,
+    validate_seed,
+)
 
 
 @dataclass(frozen=True)
@@ -101,7 +109,7 @@ def predict_affinity(
     parsed = _series(ligands)
 
     if model is None:
-        model = _sampler().load_model(checkpoint, device=device, compile=device != "cpu")
+        model = _load_model(checkpoint, device)
     return _sample_series(sequence, parsed, model, num_samples, seed)
 
 

@@ -4,6 +4,7 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from contextlib import redirect_stdout
 from dataclasses import asdict
 from pathlib import Path
 
@@ -105,7 +106,7 @@ def _run(mode, argv):
         )
     if mode != "analysis":
         parser.add_argument("--checkpoint", "--ckpt", type=Path)
-        parser.add_argument("--device", default="cuda")
+        parser.add_argument("--device", default="cuda", help="flagos, cpu, cuda or cuda:N")
         parser.add_argument("--num-samples", type=int)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
@@ -120,10 +121,12 @@ def _run(mode, argv):
                 num_samples=args.num_samples,
                 seed=args.seed,
             )
-            if mode == "predict":
-                result = DDE(**options).predict(args.task, **values)
-            else:
-                result = run(args.task, **options, **values)
+            # Device plugins may print diagnostics during lazy initialization.
+            with redirect_stdout(sys.stderr):
+                if mode == "predict":
+                    result = DDE(**options).predict(args.task, **values)
+                else:
+                    result = run(args.task, **options, **values)
         print(json.dumps(result, allow_nan=False, default=_encode))
     except (ValueError, TypeError, KeyError, OSError, ImportError, RuntimeError) as exc:
         parser.error(str(exc))
@@ -164,17 +167,19 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--num-samples", type=int, default=1000, help="Frames per ligand (default 1000)"
     )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--device", default="cuda", help="cpu, cuda or cuda:N")
+    parser.add_argument("--device", default="cuda", help="flagos, cpu, cuda or cuda:N")
     args = parser.parse_args(argv)
     try:
-        results = predict_affinity(
-            args.sequence,
-            args.ligand,
-            checkpoint=args.checkpoint,
-            device=args.device,
-            num_samples=args.num_samples,
-            seed=args.seed,
-        )
+        # Device plugins may print diagnostics during lazy initialization.
+        with redirect_stdout(sys.stderr):
+            results = predict_affinity(
+                args.sequence,
+                args.ligand,
+                checkpoint=args.checkpoint,
+                device=args.device,
+                num_samples=args.num_samples,
+                seed=args.seed,
+            )
     except (ValueError, ImportError, OSError, RuntimeError) as exc:
         parser.error(str(exc))
     report = {

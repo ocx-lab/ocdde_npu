@@ -103,24 +103,25 @@ def _heavy_rows(atoms, chain):
 
 
 def _sampler():
-    """Resolve the public sampler API only when needed."""
-    try:
-        import opencomplex as ocsampler
-    except ModuleNotFoundError as exc:
-        if exc.name != "opencomplex":
-            raise
-    else:
-        if all(hasattr(ocsampler, name) for name in ("Protein", "Ligand", "Complex", "load_model")):
-            return ocsampler
-
-    # The public dev snapshot still ships under the opencomplex2 package name.
+    """Prefer the pinned OpenComplex2 package, keeping analysis imports lazy."""
     try:
         import opencomplex2 as ocsampler
     except ModuleNotFoundError as exc:
         if exc.name != "opencomplex2":
             raise
-        raise ImportError("Install the OpenComplex sampler with pip install '.[sampler]'") from exc
+        try:
+            import opencomplex as ocsampler
+        except ModuleNotFoundError as legacy:
+            if legacy.name != "opencomplex":
+                raise
+            raise ImportError("Install the OpenComplex2-FlagOS submodule (see README)") from exc
     return ocsampler
+
+
+def _load_model(checkpoint, device):
+    # FlagOS kernels are precompiled with AscendC.
+    compile_model = str(device).partition(":")[0] == "cuda"
+    return _sampler().load_model(checkpoint, device=device, compile=compile_model)
 
 
 @dataclass(frozen=True)
