@@ -22,10 +22,12 @@ environments if you need both.
 
 ## Ascend 910C with FlagOS
 
-Clone the harness with its pinned OpenComplex2-FlagOS submodule. DDE needs
-the OC2 build that provides `parse_spread`, `Protein.residue_names`,
-`RNA.residue_names`, `Ligand.heavy_atom_names` and `Prediction.sampling_options`.
-Different builds can share a version number.
+### Install the pinned pair
+
+OCDDE v0.1.0 uses OpenComplex2 v2.5.0 for predictions. Clone the harness
+with its pinned OpenComplex2-FlagOS submodule. Different builds can share
+a version number.
+For [offline analysis](#analysis-without-a-sampler), skip the sampler and weights.
 
 ```bash
 git clone --recurse-submodules https://github.com/ocx-lab/ocdde_npu.git
@@ -43,17 +45,47 @@ source /usr/local/Ascend/cann/set_env.sh
 source OpenComplex2-FlagOS/tools/ascend/activate.sh
 (cd OpenComplex2-FlagOS && python tools/ascend/build.py --soc Ascend910_9382 --jobs 8)
 python -m pip install './OpenComplex2-FlagOS[ligands]' '.[sampler]'
+ocdde --list
 ```
 
-Download `oc2_params.pt` from
-[`ocxlabs/OpenComplex2`](https://huggingface.co/ocxlabs/OpenComplex2)
-and keep it outside the checkout. The expected SHA-256 is
+### Download the weights
+
+If you already have the OpenComplex2 v2.5 checkpoint, reuse it by setting
+`OC2_CHECKPOINT` to its absolute path and skip the download.
+
+Sign in to [`ocxlabs/OpenComplex2`](https://huggingface.co/ocxlabs/OpenComplex2)
+in a browser and accept the access conditions. Approval is automatic. Download
+`oc2_params.pt` from **Files and versions** into the current directory, or run
+the following commands with a read token from the same account.
+
+```sh
+python -m pip install -U huggingface_hub
+hf auth login
+hf download ocxlabs/OpenComplex2 oc2_params.pt --revision f2da44a0d68508f808a2ff93343a5b39c95e4597 --local-dir .
+```
+
+If you get HTTP 401, check that `hf auth whoami` shows the account that accepted
+the conditions and that its token can read this gated model.
+Run `sha256sum oc2_params.pt` (Linux) or `shasum -a 256 oc2_params.pt` (macOS).
+The expected SHA-256 is
 `6ab328216647e38d1370e3d73d7997d3f481657de6a3220a5f9388a1a1f087a3`.
-Set the path and choose an idle logical device for a first prediction.
+
+From the directory containing the checkpoint, set the path once per shell session.
+
+```sh
+export OC2_CHECKPOINT="$PWD/oc2_params.pt"
+```
+
+DDE passes an explicit checkpoint or `OCDDE_CHECKPOINT` to OC2. Otherwise
+OC2 checks `OC2_CHECKPOINT` and then `oc2_params.pt` in its package.
+Passing a loaded model skips checkpoint lookup.
+
+### Run a prediction
+
+Choose an idle logical device for a first prediction.
 
 ```bash
 export ASCEND_RT_VISIBLE_DEVICES=0
-export OCDDE_CHECKPOINT=/path/to/oc2_params.pt
 ocdde predict flexibility --seq GAGGAG --device flagos --num-samples 2
 ```
 
@@ -67,7 +99,6 @@ for other ways to supply the weights.
 ## Prediction examples
 
 ```bash
-ocdde --list
 ocdde predict affinity --seq GAG --ligand CCO --ligand CCCO --num-samples 2
 ```
 
@@ -105,7 +136,7 @@ import os
 import opencomplex2 as ocsampler
 from ocdde import DDE
 
-model = ocsampler.load_model(os.environ["OCDDE_CHECKPOINT"], device="flagos")
+model = ocsampler.load_model(os.environ["OC2_CHECKPOINT"], device="flagos")
 engine = DDE(model=model, num_samples=6)
 report = engine.predict("affinity", seq="GAG", ligands=["CCO", "CCCO"], include_metadata=True)
 ```
@@ -193,7 +224,14 @@ printf '%s\n' '{"seq":"GAGGAG","ligand":"CCO","count":2}' | ocdde predict dockin
 
 ## Analysis without a sampler
 
-For precomputed inputs, install `python -m pip install .`.
+For precomputed inputs, install OCDDE alone with Git and Python 3.10+.
+
+```sh
+git clone https://github.com/ocx-lab/ocdde_npu.git
+cd ocdde_npu
+python -m pip install .
+```
+
 Use `ocdde analysis --list` to see the 24 offline analyses. They cover
 reference recovery, landscape comparisons, ontology statistics, classifier
 features and other numerical readouts. No model or checkpoint is needed.
@@ -245,6 +283,11 @@ Scoring uses the sampler's unrounded coordinates and heavy-atom order.
 RDKit assigns atom types from the supplied molecular graph.
 
 ## Test
+
+For development with the pinned submodule, run
+`python -m pip install './OpenComplex2-FlagOS[ligands]' '.[test,sampler]'` from the
+OCDDE repository root. Local builds need `parse_spread`, `Protein.residue_names`,
+`RNA.residue_names`, `Ligand.heavy_atom_names` and `Prediction.sampling_options`.
 
 The offline tests use synthetic inputs and require no checkpoint or sampler.
 
