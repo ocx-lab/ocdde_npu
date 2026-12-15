@@ -32,7 +32,7 @@ cd ocdde_npu
 ```
 
 On the compute node, prepare the AArch64 Python, CANN, Torch-FL and FlagCX
-environment described in the [FlagOS installation guide](https://github.com/ocx-lab/OpenComplex2-FlagOS/blob/0bfcd74fabc69755799ed949a94b25e0e7ea2fa7/docs/flagos.md).
+environment described in the [FlagOS installation guide](https://github.com/ocx-lab/OpenComplex2-FlagOS/blob/2243029342746878493c9267c50103e46d885100/docs/flagos.md).
 Use a clean environment with only one device plugin. Build the bundled
 AscendC kernels before installing the local sampler.
 

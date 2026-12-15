@@ -471,15 +471,6 @@ def test_device_diagnostics_do_not_break_json(model, monkeypatch, capsys):
     assert "driver diagnostic" in captured.err
 
 
-def test_flagos_rejects_unsupported_options_before_loading(sampler_api):
-    sampler_api.load_model = Mock()
-    with pytest.raises(ValueError, match="compile"):
-        dde.DDE(device="flagos:0", compile=True)
-    with pytest.raises(ValueError, match="online_qkv"):
-        dde.DDE(online_qkv=True, chunk_size=8)
-    sampler_api.load_model.assert_not_called()
-
-
 def prediction_requests():
     seq = "GAGGAG"
     other = "GGGAGG"

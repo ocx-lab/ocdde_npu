@@ -31,7 +31,7 @@ def _sampler():
         if exc.name != "opencomplex2":
             raise
         raise ImportError(
-            "Install the OpenComplex2-FlagOS submodule with ligand support as in the README"
+            "Install OpenComplex2 with ligand support as described in the README"
         ) from exc
     if (
         not callable(getattr(ocsampler, "parse_spread", None))
@@ -40,7 +40,7 @@ def _sampler():
         or not hasattr(getattr(ocsampler, "RNA", None), "residue_names")
     ):
         raise ImportError(
-            "Install the pinned OpenComplex2-FlagOS build with parse_spread, polymer residue_names "
+            "Install the current OpenComplex2 build with parse_spread, polymer residue_names "
             "and Ligand.heavy_atom_names"
         )
     return ocsampler
@@ -61,13 +61,10 @@ def _execution_options(chunk_size, online_qkv):
 
 
 def _compile_flag(device, compile):
-    kind = str(device).partition(":")[0]
     if compile is None:
-        return kind not in ("cpu", "flagos")
+        return str(device).split(":")[0] not in ("cpu", "flagos")
     if type(compile) is not bool:
         raise ValueError("compile must be a boolean")
-    if kind == "flagos" and compile:
-        raise ValueError("FlagOS uses precompiled AscendC kernels. Disable torch.compile.")
     return compile
 
 

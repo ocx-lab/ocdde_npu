@@ -224,7 +224,7 @@ def test_incomplete_sampler_api_is_rejected(sampler_api, missing):
         del sampler_api.parse_spread
     else:
         setattr(sampler_api, missing, SimpleNamespace)
-    with pytest.raises(ImportError, match="pinned OpenComplex2-FlagOS"):
+    with pytest.raises(ImportError, match="current OpenComplex2"):
         sampling._sampler()
 
 

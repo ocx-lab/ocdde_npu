@@ -70,8 +70,6 @@ class DDE:
             )
         self._execution = _execution_options(chunk_size, online_qkv)
         self._compile = _compile_flag(device, compile) if model is None else None
-        if model is None and online_qkv and str(device).partition(":")[0] == "flagos":
-            raise ValueError("FlagOS uses fused QKV projections. Disable online_qkv.")
         self._trace = None
         self.checkpoint = checkpoint
         self.device = device
