@@ -69,14 +69,24 @@ def _execution_flags(parser):
     from .sampling import DEFAULT_DEVICE
 
     parser.add_argument(
-        "--device", default=DEFAULT_DEVICE, help="flagos, flagos:N or cpu (default: %(default)s)"
+        "--device",
+        default=DEFAULT_DEVICE,
+        help="flagos, flagos:N, cpu or cuda (default: %(default)s)",
     )
-    parser.add_argument("--chunk-size", type=int, help="OC2 attention tile width in tokens")
+    parser.add_argument(
+        "--chunk-size",
+        type=int,
+        help="OC2 tile width in tokens for stages that support chunking. "
+        "FlagOS fused attention still uses the whole local tile.",
+    )
     parser.add_argument(
         "--online-qkv", action="store_true", help="Requires --chunk-size, unavailable on FlagOS"
     )
     parser.add_argument(
-        "--compile", action=argparse.BooleanOptionalAction, default=None, help="Off on FlagOS"
+        "--compile",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Compile OC2 attention. Enabled by default on CUDA, unavailable on FlagOS.",
     )
 
 
